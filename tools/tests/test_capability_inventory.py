@@ -16,7 +16,7 @@ import capability_inventory as inventory  # noqa: E402
 
 
 PINNED_REPOSITORY = REPOSITORY_ROOT.parent / "fincore"
-PINNED_COMMIT = "4b8f31b1b59707480d5db9603704d83bbf7e6946"
+PINNED_COMMIT = "3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb"
 
 
 def _git(repository: Path, *args: str) -> str:
@@ -173,13 +173,8 @@ def test_pinned_catalog_and_summary_are_deterministic(tmp_path: Path) -> None:
     assert summary_a["operation_catalog_unique_id_count"] == 273
     assert summary_a["native_runtime_catalog_registration_occurrence_count"] == 48
     assert summary_a["native_runtime_catalog_unique_id_count"] == 48
-    assert summary_a["native_runtime_catalog_committed_unique_id_count"] == 44
-    assert summary_a["native_runtime_catalog_current_tree_added_ids"] == [
-        "report.portfolio.build_portfolio_report",
-        "report.risk.build_risk_report",
-        "risk.diagnostics.walk_forward_var",
-        "risk.report.build_risk_validation_report",
-    ]
+    assert summary_a["native_runtime_catalog_committed_unique_id_count"] == 48
+    assert summary_a["native_runtime_catalog_current_tree_added_ids"] == []
     assert summary_a["source_catalog_native_reconciliation"]["native_exact_registration_count"] == 48
     assert summary_a["source_catalog_native_reconciliation"]["unregistered_source_count"] == 225
     assert summary_a["native_runtime_catalog_source_only_ids"] == []

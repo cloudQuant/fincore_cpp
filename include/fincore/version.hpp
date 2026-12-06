@@ -14,11 +14,13 @@ inline constexpr int version_patch = 0;
 inline constexpr const char* version_string = "0.1.0";
 
 // Pinned Python oracle identity (`fincore.__version__` at
-// 3e9ef205ef2023f92e89fddd1052d46b16429c64).
+// 3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb).
 inline constexpr int pinned_version_major = 0;
 inline constexpr int pinned_version_minor = 5;
 inline constexpr int pinned_version_patch = 2;
-inline constexpr const char* pinned_version_string = "0.5.2.dev0";
+inline constexpr const char* pinned_version_string = "0.5.2";
+inline constexpr const char* pinned_oracle_commit =
+    "3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb";
 
 /// The pinned oracle version as an owning-friendly view.
 [[nodiscard]] std::string_view version() noexcept;

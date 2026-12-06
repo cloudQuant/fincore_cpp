@@ -2,12 +2,12 @@
   "oracle_id": "fincore-research-detailed-python-public-oracle-r1",
   "oracle_scope": "P112 single-factor detailed result parity; generated only by the pinned public Python API",
   "reference": {
-    "repository": "D:/source_code/fincore",
-    "commit": "3e9ef205ef2023f92e89fddd1052d46b16429c64",
+    "repository": "fincore",
+    "commit": "3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb",
     "api": "fincore.factor_analysis.research.evaluate_factor_research",
     "api_file": "fincore/factor_analysis/research.py",
-    "api_file_sha256": "7ebe07d9307f13ed6ee49b918013efdb50cda3f0405e9a4a84ba28b09d07632b",
-    "python": "C:/Python314/python.exe",
+    "api_file_sha256": "069991b42f2d08f8f78ff4dfe82f493d5f21d6680a731a518abf9e7eb7fcbb74",
+    "python": "Python 3.12 (fincore 0.5.2)",
     "generated_from_runtime": true,
     "fingerprints_omitted": "Python DataFrame fingerprints are not a cross-language parity key; compare canonical table rows and structural manifest fields."
   },

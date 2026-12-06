@@ -72,8 +72,10 @@ TEST(OperationsDescriptors, AllOperationIdsAreUniqueAndComplete) {
 }
 
 TEST(OperationsDescriptors, ExposesPinnedPythonVersionIdentity) {
-    EXPECT_EQ(fincore::version(), "0.5.2.dev0");
-    EXPECT_STREQ(fincore::pinned_version_string, "0.5.2.dev0");
+    EXPECT_EQ(fincore::version(), "0.5.2");
+    EXPECT_STREQ(fincore::pinned_version_string, "0.5.2");
+    EXPECT_STREQ(fincore::pinned_oracle_commit,
+                 "3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb");
     EXPECT_EQ(fincore::pinned_version_major, 0);
     EXPECT_EQ(fincore::pinned_version_minor, 5);
     EXPECT_EQ(fincore::pinned_version_patch, 2);
