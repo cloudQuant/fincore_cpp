@@ -64,11 +64,11 @@
 
 | Phase | 阶段名称 | 状态 | 单元/Oracle/Sanitizer 结果 | 纵向提速 ($S_{\text{native}}$) | 横向对比 `v0.5.2` ($S_{\text{vs\_v052}}$) | 提交 SHA |
 |---|---|---|---|---:|---:|---|
-| `P126` | Oracle 升级至 `fincore v0.5.2` (`3a47321`) | `NOT_RUN` | — | — | — | — |
-| `P127` | Fama-French 与 Brinson 归因缺陷修复 | `NOT_RUN` | — | — | — | — |
-| `P128` | Round-Trips 零成交修复与可选 `cash` 列对齐 | `NOT_RUN` | — | — | — | — |
-| `P129` | Simulation / Risk / Opt / Inference / Data 边界与脱敏加固 | `NOT_RUN` | — | — | — | — |
-| `P130` | XLSX 重名防死锁、公式防注入与 HTML 内联转义 | `NOT_RUN` | — | — | — | — |
+| `P126` | Oracle 升级至 `fincore v0.5.2` (`3a47321`) | `PASS` | `1092/1092` GTest · `check_research_detailed_oracle` `PASS` · `93` tool tests `PASS` | — | — | `e60479b` |
+| `P127` | Fama-French 与 Brinson 归因缺陷修复 | `PASS` | `1092/1092` GTest（含 `v0.5.2` Oracle 对拍常量） | — | — | `4df7e08` |
+| `P128` | Round-Trips 零成交修复与可选 `cash` 列对齐 | `PASS` | `1093/1093` GTest（含零成交 FIFO 与无 `cash` 列回归） | — | — | `6a3a512` |
+| `P129` | Simulation / Risk / Opt / Inference / Data 边界与脱敏加固 | `PASS` | `1093/1093` GTest（含边界校验与 API 密钥脱敏） | — | — | `b2df0aa` |
+| `P130` | XLSX 重名防死锁、公式防注入与 HTML 内联转义 | `PASS` | `1095/1095` Release + ASan/UBSan GTest · `93` tool tests `PASS` | — | — | `12794f8` |
 | `P131` | Rolling 指标与 `rolling_engine` $O(N)$ 双向分块核 | `NOT_RUN` | — | — | — | — |
 | `P132` | `perf_stats_bootstrap`、`simulation::bootstrap` 与 `drawdown` 融合核 | `NOT_RUN` | — | — | — | — |
 | `P133` | Factor SoA 视图、PIT 游标物化与 Research 去红黑树化 | `NOT_RUN` | — | — | — | — |
