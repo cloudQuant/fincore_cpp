@@ -130,22 +130,28 @@ nelder_mead_result minimize_nelder_mead(
     constexpr double expansion = 2.0;
     constexpr double contraction = 0.5;
     constexpr double shrink = 0.5;
+    std::vector<std::size_t> order(dimensions + 1U);
+    std::vector<std::vector<double>> sorted(dimensions + 1U,
+                                            std::vector<double>(dimensions));
+    std::vector<double> sorted_values(dimensions + 1U);
+    std::vector<double> centroid(dimensions);
+    std::vector<double> reflected(dimensions);
+    std::vector<double> trial(dimensions);
+
     for (std::size_t iteration = 0; iteration < options.max_iterations;
          ++iteration) {
-        std::vector<std::size_t> order(dimensions + 1U);
         std::iota(order.begin(), order.end(), 0U);
         std::sort(order.begin(), order.end(),
                   [&values](const std::size_t left, const std::size_t right) {
                       return values[left] < values[right];
                   });
-        std::vector<std::vector<double>> sorted(dimensions + 1U);
-        std::vector<double> sorted_values(dimensions + 1U);
         for (std::size_t index = 0; index <= dimensions; ++index) {
-            sorted[index] = simplex[order[index]];
+            std::copy(simplex[order[index]].begin(),
+                      simplex[order[index]].end(), sorted[index].begin());
             sorted_values[index] = values[order[index]];
         }
-        simplex = std::move(sorted);
-        values = std::move(sorted_values);
+        std::swap(simplex, sorted);
+        std::swap(values, sorted_values);
 
         const double spread = values.back() - values.front();
         double maximum_span = 0.0;
@@ -166,7 +172,7 @@ nelder_mead_result minimize_nelder_mead(
             break;
         }
 
-        std::vector<double> centroid(dimensions, 0.0);
+        std::fill(centroid.begin(), centroid.end(), 0.0);
         for (std::size_t vertex = 0; vertex < dimensions; ++vertex) {
             for (std::size_t index = 0; index < dimensions; ++index) {
                 centroid[index] += simplex[vertex][index];
@@ -176,50 +182,37 @@ nelder_mead_result minimize_nelder_mead(
             value /= static_cast<double>(dimensions);
         }
 
-        const auto reflected = [&] {
-            std::vector<double> point(dimensions);
-            for (std::size_t index = 0; index < dimensions; ++index) {
-                point[index] = centroid[index] +
+        for (std::size_t index = 0; index < dimensions; ++index) {
+            reflected[index] = centroid[index] +
                                reflection * (centroid[index] -
                                              simplex.back()[index]);
-            }
-            return point;
-        }();
+        }
         const double reflected_value = objective_of(objective, reflected);
         if (reflected_value < values.front()) {
-            const auto expanded = [&] {
-                std::vector<double> point(dimensions);
-                for (std::size_t index = 0; index < dimensions; ++index) {
-                    point[index] = centroid[index] +
-                                   expansion * (reflected[index] -
-                                                centroid[index]);
-                }
-                return point;
-            }();
-            const double expanded_value = objective_of(objective, expanded);
+            for (std::size_t index = 0; index < dimensions; ++index) {
+                trial[index] = centroid[index] +
+                               expansion * (reflected[index] - centroid[index]);
+            }
+            const double expanded_value = objective_of(objective, trial);
             if (expanded_value < reflected_value) {
-                simplex.back() = expanded;
+                std::swap(simplex.back(), trial);
                 values.back() = expanded_value;
             } else {
-                simplex.back() = reflected;
+                std::swap(simplex.back(), reflected);
                 values.back() = reflected_value;
             }
         } else if (reflected_value < values[dimensions - 1U]) {
-            simplex.back() = reflected;
+            std::swap(simplex.back(), reflected);
             values.back() = reflected_value;
         } else {
-            const auto contracted = [&] {
-                std::vector<double> point(dimensions);
-                for (std::size_t index = 0; index < dimensions; ++index) {
-                    point[index] = centroid[index] +
-                                   contraction * (simplex.back()[index] -
-                                                  centroid[index]);
-                }
-                return point;
-            }();
-            const double contracted_value = objective_of(objective, contracted);
+            for (std::size_t index = 0; index < dimensions; ++index) {
+                trial[index] = centroid[index] +
+                               contraction * (simplex.back()[index] -
+                                              centroid[index]);
+            }
+            const double contracted_value = objective_of(objective, trial);
             if (contracted_value < values.back()) {
-                simplex.back() = contracted;
+                std::swap(simplex.back(), trial);
                 values.back() = contracted_value;
             } else {
                 for (std::size_t vertex = 1; vertex <= dimensions; ++vertex) {

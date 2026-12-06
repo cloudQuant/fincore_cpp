@@ -62,21 +62,26 @@ std::vector<double> tail_magnitudes(const std::vector<double>& values,
 }
 
 double linear_percentile(std::vector<double> values, const double percentile) {
-    std::sort(values.begin(), values.end());
     if (values.empty()) {
         return nan;
     }
     const double virtual_index =
-        static_cast<double>(values.size() - 1) * (percentile / 100.0);
+        static_cast<double>(values.size() - 1U) * (percentile / 100.0);
     const auto lower = static_cast<std::size_t>(std::floor(virtual_index));
     const auto upper = static_cast<std::size_t>(std::ceil(virtual_index));
+    std::nth_element(values.begin(),
+                     values.begin() + static_cast<std::ptrdiff_t>(upper),
+                     values.end());
     if (lower == upper) {
         return values[lower];
     }
-    const double difference = values[upper] - values[lower];
+    const double v_upper = values[upper];
+    const double v_lower = *std::max_element(
+        values.begin(), values.begin() + static_cast<std::ptrdiff_t>(upper));
+    const double difference = v_upper - v_lower;
     const double fraction = virtual_index - static_cast<double>(lower);
-    return fraction < 0.5 ? values[lower] + difference * fraction
-                          : values[upper] - difference * (1.0 - fraction);
+    return fraction < 0.5 ? v_lower + difference * fraction
+                          : v_upper - difference * (1.0 - fraction);
 }
 
 double checked_threshold(const std::optional<double> threshold,
@@ -349,24 +354,32 @@ scipy_simplex_result scipy_style_nelder_mead(
         values[index] = objective(simplex[index]);
         ++calls;
     }
+    std::vector<std::size_t> order(dimensions + 1U);
+    std::vector<std::vector<double>> sorted_simplex(
+        dimensions + 1U, std::vector<double>(dimensions));
+    std::vector<double> sorted_values(dimensions + 1U);
+    std::vector<double> centroid(dimensions, 0.0);
+    std::vector<double> reflected(dimensions, 0.0);
+    std::vector<double> trial(dimensions, 0.0);
+
     const auto sort_simplex = [&] {
-        std::vector<std::size_t> order(dimensions + 1U);
         for (std::size_t index = 0; index <= dimensions; ++index) {
             order[index] = index;
         }
         std::sort(order.begin(), order.end(),
                   [&values](const std::size_t left,
                             const std::size_t right) {
-                      return values[left] < values[right];
+                      return (values[left] < values[right]) ||
+                             (values[left] == values[right] && left < right);
                   });
-        std::vector<std::vector<double>> sorted_simplex(dimensions + 1U);
-        std::vector<double> sorted_values(dimensions + 1U);
         for (std::size_t index = 0; index <= dimensions; ++index) {
-            sorted_simplex[index] = simplex[order[index]];
+            std::copy(simplex[order[index]].begin(),
+                      simplex[order[index]].end(),
+                      sorted_simplex[index].begin());
             sorted_values[index] = values[order[index]];
         }
-        simplex = std::move(sorted_simplex);
-        values = std::move(sorted_values);
+        std::swap(simplex, sorted_simplex);
+        std::swap(values, sorted_values);
     };
     sort_simplex();
 
@@ -397,7 +410,7 @@ scipy_simplex_result scipy_style_nelder_mead(
             break;
         }
 
-        std::vector<double> centroid(dimensions, 0.0);
+        std::fill(centroid.begin(), centroid.end(), 0.0);
         for (std::size_t vertex = 0; vertex < dimensions; ++vertex) {
             for (std::size_t index = 0; index < dimensions; ++index) {
                 centroid[index] += simplex[vertex][index];
@@ -406,69 +419,52 @@ scipy_simplex_result scipy_style_nelder_mead(
         for (double& value : centroid) {
             value /= static_cast<double>(dimensions);
         }
-        const auto reflected = [&] {
-            std::vector<double> point(dimensions);
-            for (std::size_t index = 0; index < dimensions; ++index) {
-                point[index] = (1.0 + rho) * centroid[index] -
+        for (std::size_t index = 0; index < dimensions; ++index) {
+            reflected[index] = (1.0 + rho) * centroid[index] -
                                rho * simplex.back()[index];
-            }
-            return point;
-        }();
+        }
         const double reflected_value = objective(reflected);
         ++calls;
         bool shrink = false;
         if (reflected_value < values.front()) {
-            const auto expanded = [&] {
-                std::vector<double> point(dimensions);
-                for (std::size_t index = 0; index < dimensions; ++index) {
-                    point[index] =
-                        (1.0 + rho * chi) * centroid[index] -
-                        rho * chi * simplex.back()[index];
-                }
-                return point;
-            }();
-            const double expanded_value = objective(expanded);
+            for (std::size_t index = 0; index < dimensions; ++index) {
+                trial[index] = (1.0 + rho * chi) * centroid[index] -
+                               rho * chi * simplex.back()[index];
+            }
+            const double expanded_value = objective(trial);
             ++calls;
             if (expanded_value < reflected_value) {
-                simplex.back() = expanded;
+                std::swap(simplex.back(), trial);
                 values.back() = expanded_value;
             } else {
-                simplex.back() = reflected;
+                std::swap(simplex.back(), reflected);
                 values.back() = reflected_value;
             }
         } else if (reflected_value < values[dimensions - 1U]) {
-            simplex.back() = reflected;
+            std::swap(simplex.back(), reflected);
             values.back() = reflected_value;
         } else if (reflected_value < values.back()) {
-            const auto contracted = [&] {
-                std::vector<double> point(dimensions);
-                for (std::size_t index = 0; index < dimensions; ++index) {
-                    point[index] = (1.0 + psi * rho) * centroid[index] -
-                                   psi * rho * simplex.back()[index];
-                }
-                return point;
-            }();
-            const double contracted_value = objective(contracted);
+            for (std::size_t index = 0; index < dimensions; ++index) {
+                trial[index] = (1.0 + psi * rho) * centroid[index] -
+                               psi * rho * simplex.back()[index];
+            }
+            const double contracted_value = objective(trial);
             ++calls;
             if (contracted_value <= reflected_value) {
-                simplex.back() = contracted;
+                std::swap(simplex.back(), trial);
                 values.back() = contracted_value;
             } else {
                 shrink = true;
             }
         } else {
-            const auto contracted = [&] {
-                std::vector<double> point(dimensions);
-                for (std::size_t index = 0; index < dimensions; ++index) {
-                    point[index] = (1.0 - psi) * centroid[index] +
-                                   psi * simplex.back()[index];
-                }
-                return point;
-            }();
-            const double contracted_value = objective(contracted);
+            for (std::size_t index = 0; index < dimensions; ++index) {
+                trial[index] = (1.0 - psi) * centroid[index] +
+                               psi * simplex.back()[index];
+            }
+            const double contracted_value = objective(trial);
             ++calls;
             if (contracted_value < values.back()) {
-                simplex.back() = contracted;
+                std::swap(simplex.back(), trial);
                 values.back() = contracted_value;
             } else {
                 shrink = true;
@@ -524,12 +520,12 @@ hill_estimate hill_estimator(const dataframe& data,
             std::move(observations)};
 }
 
-gpd_parameters gpd_fit(const dataframe& data,
-                       const std::optional<double> threshold,
-                       const gpd_estimation_method method,
-                       const evt_tail tail,
-                       const std::string_view column) {
-    const auto values = finite_values(data, column);
+namespace {
+
+gpd_parameters gpd_fit_from_values(const std::vector<double>& values,
+                                   const std::optional<double> threshold,
+                                   const gpd_estimation_method method,
+                                   const evt_tail tail) {
     const auto magnitudes = tail_magnitudes(values, tail, false);
     const double used_threshold = checked_threshold(threshold, magnitudes);
     std::vector<double> excesses;
@@ -627,6 +623,106 @@ gpd_parameters gpd_fit(const dataframe& data,
         throw input_error{"Unknown method"};
     }
     return {xi, beta, used_threshold, excesses.size()};
+}
+
+double gev_var_from_params(const gev_parameters& params, const double alpha,
+                           const evt_tail tail) {
+    if (!std::isfinite(params.xi) || !std::isfinite(params.mu) ||
+        !std::isfinite(params.sigma) || params.sigma <= 0.0) {
+        throw input_error{"GEV fit returned non-finite parameters or non-positive scale"};
+    }
+    const double tail_probability = -std::log1p(-alpha);
+    const double var_magnitude =
+        std::fabs(params.xi) < 1e-10
+            ? params.mu - params.sigma * std::log(tail_probability)
+            : params.mu + (params.sigma / params.xi) *
+                              (std::pow(tail_probability, -params.xi) - 1.0);
+    if (!std::isfinite(var_magnitude)) {
+        throw input_error{"GEV VaR is not finite for the fitted parameters and alpha"};
+    }
+    return tail == evt_tail::lower ? -var_magnitude : var_magnitude;
+}
+
+double gev_cvar_from_params(const gev_parameters& params, const double alpha,
+                            const evt_tail tail) {
+    if (!std::isfinite(params.xi) || !std::isfinite(params.mu) ||
+        !std::isfinite(params.sigma) || params.sigma <= 0.0) {
+        throw input_error{"GEV fit returned non-finite parameters or non-positive scale"};
+    }
+    const double tail_probability = -std::log1p(-alpha);
+    double cvar_magnitude = 0.0;
+    if (std::fabs(params.xi) < 1e-10) {
+        cvar_magnitude = gumbel_expected_shortfall(params.mu, params.sigma, alpha);
+    } else if (params.xi < 1.0) {
+        const double lower_gamma =
+            lower_incomplete_gamma(1.0 - params.xi, tail_probability);
+        cvar_magnitude = params.mu +
+                         (params.sigma / params.xi) * (lower_gamma / alpha - 1.0);
+    } else {
+        throw input_error{"CVaR infinite for xi >= 1"};
+    }
+    if (!std::isfinite(cvar_magnitude)) {
+        throw input_error{"GEV CVaR is not finite for the fitted parameters"};
+    }
+    return tail == evt_tail::lower ? -cvar_magnitude : cvar_magnitude;
+}
+
+double gpd_var_from_params(const gpd_parameters& params,
+                           const std::size_t total_count, const double alpha,
+                           const evt_tail tail) {
+    if (!std::isfinite(params.xi) || !std::isfinite(params.beta) ||
+        !std::isfinite(params.threshold) || params.beta <= 0.0 ||
+        params.threshold <= 0.0) {
+        throw input_error{"GPD fit returned non-finite parameters or non-positive scale/threshold"};
+    }
+    const double exceed_probability =
+        static_cast<double>(params.n_exceed) / static_cast<double>(total_count);
+    if (alpha > exceed_probability) {
+        throw input_error{"GPD POT alpha exceeds the fitted threshold exceedance probability; choose alpha <= n_exceed / n_total or fit a lower threshold"};
+    }
+    const double ratio = alpha / exceed_probability;
+    const double var_magnitude =
+        std::fabs(params.xi) < 1e-10
+            ? params.threshold - params.beta * std::log(ratio)
+            : params.threshold +
+                  (params.beta / params.xi) * (std::pow(ratio, -params.xi) - 1.0);
+    if (!std::isfinite(var_magnitude)) {
+        throw input_error{"GPD VaR is not finite for the fitted parameters and alpha"};
+    }
+    return tail == evt_tail::lower ? -var_magnitude : var_magnitude;
+}
+
+double gpd_cvar_from_var(const gpd_parameters& params, const double var,
+                         const evt_tail tail) {
+    if (!std::isfinite(params.xi) || !std::isfinite(params.beta) ||
+        !std::isfinite(params.threshold) || params.beta <= 0.0 ||
+        params.threshold <= 0.0) {
+        throw input_error{"GPD fit returned non-finite parameters or non-positive scale/threshold"};
+    }
+    const double var_magnitude = tail == evt_tail::lower ? -var : var;
+    double cvar_magnitude = 0.0;
+    if (std::fabs(params.xi) < 1e-10) {
+        cvar_magnitude = var_magnitude + params.beta;
+    } else if (params.xi < 1.0) {
+        cvar_magnitude =
+            var_magnitude +
+            (params.beta + params.xi * (var_magnitude - params.threshold)) /
+                (1.0 - params.xi);
+    } else {
+        throw input_error{"CVaR infinite for xi >= 1"};
+    }
+    return tail == evt_tail::lower ? -cvar_magnitude : cvar_magnitude;
+}
+
+}  // namespace
+
+gpd_parameters gpd_fit(const dataframe& data,
+                       const std::optional<double> threshold,
+                       const gpd_estimation_method method,
+                       const evt_tail tail,
+                       const std::string_view column) {
+    const auto values = finite_values(data, column);
+    return gpd_fit_from_values(values, threshold, method, tail);
 }
 
 gev_parameters gev_fit(const dataframe& data,
@@ -768,48 +864,14 @@ double evt_var(const dataframe& data, const double alpha,
     validate_alpha(alpha);
     if (model == evt_model::gev) {
         const auto params = gev_fit(data, block_size, tail, column);
-        if (!std::isfinite(params.xi) || !std::isfinite(params.mu) ||
-            !std::isfinite(params.sigma) || params.sigma <= 0.0) {
-            throw input_error{"GEV fit returned non-finite parameters or non-positive scale"};
-        }
-        const double tail_probability = -std::log1p(-alpha);
-        const double var_magnitude =
-            std::fabs(params.xi) < 1e-10
-                ? params.mu -
-                      params.sigma * std::log(tail_probability)
-                : params.mu +
-                      (params.sigma / params.xi) *
-                          (std::pow(tail_probability, -params.xi) - 1.0);
-        if (!std::isfinite(var_magnitude)) {
-            throw input_error{"GEV VaR is not finite for the fitted parameters and alpha"};
-        }
-        return tail == evt_tail::lower ? -var_magnitude : var_magnitude;
+        return gev_var_from_params(params, alpha, tail);
     }
     const auto values = finite_values(data, column);
     const double pot_threshold =
         threshold.has_value() ? *threshold : default_pot_threshold(values, tail, alpha);
-    const auto params = gpd_fit(data, pot_threshold, gpd_estimation_method::mle,
-                                tail, column);
-    if (!std::isfinite(params.xi) || !std::isfinite(params.beta) ||
-        !std::isfinite(params.threshold) || params.beta <= 0.0 ||
-        params.threshold <= 0.0) {
-        throw input_error{"GPD fit returned non-finite parameters or non-positive scale/threshold"};
-    }
-    const double exceed_probability =
-        static_cast<double>(params.n_exceed) / static_cast<double>(values.size());
-    if (alpha > exceed_probability) {
-        throw input_error{"GPD POT alpha exceeds the fitted threshold exceedance probability; choose alpha <= n_exceed / n_total or fit a lower threshold"};
-    }
-    const double ratio = alpha / exceed_probability;
-    const double var_magnitude =
-        std::fabs(params.xi) < 1e-10
-            ? params.threshold - params.beta * std::log(ratio)
-            : params.threshold + (params.beta / params.xi) *
-                                     (std::pow(ratio, -params.xi) - 1.0);
-    if (!std::isfinite(var_magnitude)) {
-        throw input_error{"GPD VaR is not finite for the fitted parameters and alpha"};
-    }
-    return tail == evt_tail::lower ? -var_magnitude : var_magnitude;
+    const auto params =
+        gpd_fit_from_values(values, pot_threshold, gpd_estimation_method::mle, tail);
+    return gpd_var_from_params(params, values.size(), alpha, tail);
 }
 
 double evt_cvar(const dataframe& data, const double alpha,
@@ -820,56 +882,15 @@ double evt_cvar(const dataframe& data, const double alpha,
     validate_alpha(alpha);
     if (model == evt_model::gev) {
         const auto params = gev_fit(data, block_size, tail, column);
-        if (!std::isfinite(params.xi) || !std::isfinite(params.mu) ||
-            !std::isfinite(params.sigma) || params.sigma <= 0.0) {
-            throw input_error{"GEV fit returned non-finite parameters or non-positive scale"};
-        }
-        const double tail_probability = -std::log1p(-alpha);
-        double cvar_magnitude = 0.0;
-        if (std::fabs(params.xi) < 1e-10) {
-            cvar_magnitude = gumbel_expected_shortfall(
-                params.mu, params.sigma, alpha);
-        } else if (params.xi < 1.0) {
-            const double lower_gamma = lower_incomplete_gamma(
-                1.0 - params.xi, tail_probability);
-            cvar_magnitude =
-                params.mu +
-                (params.sigma / params.xi) *
-                    (lower_gamma / alpha - 1.0);
-        } else {
-            throw input_error{"CVaR infinite for xi >= 1"};
-        }
-        if (!std::isfinite(cvar_magnitude)) {
-            throw input_error{"GEV CVaR is not finite for the fitted parameters"};
-        }
-        return tail == evt_tail::lower ? -cvar_magnitude
-                                       : cvar_magnitude;
+        return gev_cvar_from_params(params, alpha, tail);
     }
     const auto values = finite_values(data, column);
     const double pot_threshold =
         threshold.has_value() ? *threshold : default_pot_threshold(values, tail, alpha);
-    const auto params = gpd_fit(data, pot_threshold, gpd_estimation_method::mle,
-                                tail, column);
-    if (!std::isfinite(params.xi) || !std::isfinite(params.beta) ||
-        !std::isfinite(params.threshold) || params.beta <= 0.0 ||
-        params.threshold <= 0.0) {
-        throw input_error{"GPD fit returned non-finite parameters or non-positive scale/threshold"};
-    }
-    const double var = evt_var(data, alpha, model, tail, params.threshold,
-                               block_size, column);
-    const double var_magnitude = tail == evt_tail::lower ? -var : var;
-    double cvar_magnitude = 0.0;
-    if (std::fabs(params.xi) < 1e-10) {
-        cvar_magnitude = var_magnitude + params.beta;
-    } else if (params.xi < 1.0) {
-        cvar_magnitude = var_magnitude +
-                         (params.beta + params.xi *
-                                            (var_magnitude - params.threshold)) /
-                             (1.0 - params.xi);
-    } else {
-        throw input_error{"CVaR infinite for xi >= 1"};
-    }
-    return tail == evt_tail::lower ? -cvar_magnitude : cvar_magnitude;
+    const auto params =
+        gpd_fit_from_values(values, pot_threshold, gpd_estimation_method::mle, tail);
+    const double var = gpd_var_from_params(params, values.size(), alpha, tail);
+    return gpd_cvar_from_var(params, var, tail);
 }
 
 extreme_risk_result extreme_risk(
@@ -879,12 +900,8 @@ extreme_risk_result extreme_risk(
     validate_alpha(alpha);
     if (model == evt_model::gev) {
         const auto params = gev_fit(returns, block_size, tail, column);
-        const double var =
-            evt_var(returns, alpha, model, tail, threshold, block_size,
-                    column);
-        const double cvar =
-            evt_cvar(returns, alpha, model, tail, threshold, block_size,
-                     column);
+        const double var = gev_var_from_params(params, alpha, tail);
+        const double cvar = gev_cvar_from_params(params, alpha, tail);
         extreme_risk_result result{var, cvar, params.xi, nan, 0U, alpha};
         result.location = params.mu;
         result.scale = params.sigma;
@@ -894,12 +911,10 @@ extreme_risk_result extreme_risk(
     const auto values = finite_values(returns, column);
     const double pot_threshold =
         threshold.has_value() ? *threshold : default_pot_threshold(values, tail, alpha);
-    const auto params = gpd_fit(returns, pot_threshold,
-                                gpd_estimation_method::mle, tail, column);
-    const double var = evt_var(returns, alpha, model, tail, params.threshold,
-                               block_size, column);
-    const double cvar = evt_cvar(returns, alpha, model, tail, params.threshold,
-                                 block_size, column);
+    const auto params =
+        gpd_fit_from_values(values, pot_threshold, gpd_estimation_method::mle, tail);
+    const double var = gpd_var_from_params(params, values.size(), alpha, tail);
+    const double cvar = gpd_cvar_from_var(params, var, tail);
     return {var, cvar, params.xi, params.threshold, params.n_exceed, alpha};
 }
 

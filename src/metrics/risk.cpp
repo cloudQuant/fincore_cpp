@@ -15,12 +15,7 @@ namespace {
 constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 
 double percentile(std::vector<double> values, double cutoff) {
-  std::sort(values.begin(), values.end());
-  const double position = cutoff * static_cast<double>(values.size() - 1);
-  const auto lower = static_cast<std::size_t>(std::floor(position));
-  const auto upper = static_cast<std::size_t>(std::ceil(position));
-  return values[lower] + (position - static_cast<double>(lower)) *
-                             (values[upper] - values[lower]);
+  return detail::linear_percentile_inplace(values, cutoff);
 }
 
 bool valid_risk_input(std::span<const double> values, double cutoff) {
@@ -162,17 +157,19 @@ double downside_risk(const dataframe &returns, double required_return,
 }
 
 double tail_ratio(const dataframe &returns, std::string_view column) {
-  const auto values =
+  auto values =
       detail::finite_values(require_double_column(returns, column));
   if (values.empty()) {
     return nan;
   }
 
-  const double lower_tail = std::abs(detail::linear_percentile(values, 0.05));
+  const double lower_tail =
+      std::abs(detail::linear_percentile_inplace(values, 0.05));
   if (lower_tail == 0.0) {
     return nan;
   }
-  return std::abs(detail::linear_percentile(values, 0.95)) / lower_tail;
+  return std::abs(detail::linear_percentile_inplace(values, 0.95)) /
+         lower_tail;
 }
 
 double tracking_error(const dataframe &returns, const dataframe &benchmark,

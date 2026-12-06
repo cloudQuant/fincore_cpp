@@ -1,11 +1,13 @@
 #include <fincore/metrics/returns.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <limits>
 #include <map>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fincore {
@@ -261,14 +263,33 @@ dataframe aggregate_returns(const dataframe& returns,
 
     const auto values = require_double_column(returns, column);
     const auto& index = returns.get_index();
-    std::map<aggregation_key, aggregation_group> groups;
+    std::vector<std::pair<aggregation_key, aggregation_group>> groups;
+    groups.reserve(index.size() / 16U + 8U);
     for (std::size_t position = 0U; position < index.size(); ++position) {
         const aggregation_bucket bucket = bucket_for(index[position], period);
-        auto [group, inserted] = groups.try_emplace(
-            bucket.key, aggregation_group{bucket.start});
-        static_cast<void>(inserted);
-        const double value = values[position];
-        group->second.wealth *= 1.0 + (std::isnan(value) ? 0.0 : value);
+        const double factor =
+            1.0 + (std::isnan(values[position]) ? 0.0 : values[position]);
+        if (!groups.empty() &&
+            groups.back().first.year == bucket.key.year &&
+            groups.back().first.period == bucket.key.period) {
+            groups.back().second.wealth *= factor;
+        } else if (groups.empty() || groups.back().first < bucket.key) {
+            groups.emplace_back(bucket.key,
+                                aggregation_group{bucket.start, factor});
+        } else {
+            auto it = std::lower_bound(
+                groups.begin(), groups.end(), bucket.key,
+                [](const auto& entry, const aggregation_key& key) {
+                    return entry.first < key;
+                });
+            if (it != groups.end() && it->first.year == bucket.key.year &&
+                it->first.period == bucket.key.period) {
+                it->second.wealth *= factor;
+            } else {
+                groups.emplace(it, bucket.key,
+                               aggregation_group{bucket.start, factor});
+            }
+        }
     }
 
     std::vector<timestamp> result_index;
