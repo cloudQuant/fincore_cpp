@@ -1054,4 +1054,64 @@ TEST(RollingMetrics, RollingVolatilityAndSortinoPreserveNanAndAnnualization) {
         fincore::input_error);
 }
 
+TEST(RollingMetrics,
+     TwoWayBlockScanPreservesPrecisionUnderLargeMeanOffsetAndWipeouts) {
+    constexpr std::size_t n = 140U;
+    constexpr std::size_t w = 31U;
+    std::vector<fincore::timestamp> idx(n);
+    std::vector<double> shifted(n);
+    std::vector<double> returns(n);
+    std::vector<double> benchmark(n);
+    for (std::size_t i = 0U; i < n; ++i) {
+        idx[i] = static_cast<fincore::timestamp>(i + 1U);
+        const double osc =
+            0.004 * std::sin(static_cast<double>(i) * 0.37) +
+            0.002 * std::cos(static_cast<double>(i) * 0.13);
+        shifted[i] = 1.0e5 + osc;
+        returns[i] = (i == 55U) ? -1.0 : osc;
+        benchmark[i] = 0.003 * std::cos(static_cast<double>(i) * 0.29);
+    }
+    const auto shifted_df = fincore::make_series(idx, "returns", shifted);
+    const auto vol_fast = fincore::roll_annual_volatility(shifted_df, w);
+    const auto& vol_vals = vol_fast.get_column<double>("returns");
+    ASSERT_EQ(vol_vals.size(), n - w + 1U);
+    for (std::size_t s = 0U; s + w <= n; ++s) {
+        const auto win_df = fincore::make_series(
+            {idx.begin() + static_cast<std::ptrdiff_t>(s),
+             idx.begin() + static_cast<std::ptrdiff_t>(s + w)},
+            "returns",
+            {shifted.begin() + static_cast<std::ptrdiff_t>(s),
+             shifted.begin() + static_cast<std::ptrdiff_t>(s + w)});
+        EXPECT_NEAR(vol_vals[s], fincore::annual_volatility(win_df), 1.0e-9);
+    }
+
+    const auto ret_df = fincore::make_series(idx, "returns", returns);
+    const auto bench_df = fincore::make_series(idx, "benchmark", benchmark);
+    const auto dd_fast = fincore::roll_max_drawdown(ret_df, w);
+    const auto cap_fast = fincore::roll_up_down_capture(ret_df, bench_df, w);
+    for (std::size_t s = 0U; s + w <= n; ++s) {
+        const auto win_r = fincore::make_series(
+            {idx.begin() + static_cast<std::ptrdiff_t>(s),
+             idx.begin() + static_cast<std::ptrdiff_t>(s + w)},
+            "returns",
+            {returns.begin() + static_cast<std::ptrdiff_t>(s),
+             returns.begin() + static_cast<std::ptrdiff_t>(s + w)});
+        const auto win_b = fincore::make_series(
+            {idx.begin() + static_cast<std::ptrdiff_t>(s),
+             idx.begin() + static_cast<std::ptrdiff_t>(s + w)},
+            "benchmark",
+            {benchmark.begin() + static_cast<std::ptrdiff_t>(s),
+             benchmark.begin() + static_cast<std::ptrdiff_t>(s + w)});
+        const double expected_cap = fincore::up_down_capture(win_r, win_b);
+        const double actual_cap = cap_fast.get_column<double>("returns")[s];
+        if (std::isnan(expected_cap)) {
+            EXPECT_TRUE(std::isnan(actual_cap));
+        } else {
+            EXPECT_NEAR(actual_cap, expected_cap,
+                        1.0e-12 * std::max(1.0, std::abs(expected_cap)));
+        }
+        EXPECT_LE(dd_fast.get_column<double>("returns")[s], 0.0);
+    }
+}
+
 }  // namespace
