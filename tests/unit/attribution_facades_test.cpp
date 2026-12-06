@@ -262,4 +262,67 @@ TEST(AttributionFacades, FamaFrenchModelFitsPredictsAndAttributes) {
     EXPECT_THROW(fincore::FamaFrenchModel{"bad"}, fincore::fincore_error);
 }
 
+TEST(AttributionFacades, RollingAndExpandingFactorExposuresMatchWindowedFits) {
+    constexpr std::size_t n = 150U;
+    constexpr auto day = 86'400'000'000'000LL;
+    const auto base = fincore::utc_timestamp(2023, 1, 2);
+    std::vector<timestamp> idx(n);
+    std::vector<double> ret(n);
+    std::vector<std::vector<double>> fcols(5U, std::vector<double>(n));
+    for (std::size_t i = 0U; i < n; ++i) {
+        idx[i] = base + static_cast<timestamp>(i) * day;
+        const double t = static_cast<double>(i);
+        fcols[0][i] = 0.0005 + 0.011 * std::sin(t * 0.13);
+        fcols[1][i] = -0.0002 + 0.006 * std::cos(t * 0.21);
+        fcols[2][i] = 0.0001 + 0.007 * std::sin(t * 0.34 + 0.4);
+        fcols[3][i] = 0.0002 + 0.005 * std::cos(t * 0.55 + 0.9);
+        fcols[4][i] = -0.0001 + 0.004 * std::sin(t * 0.89 + 1.7);
+        ret[i] = 0.0002 + 0.0008 + 1.15 * fcols[0][i] - 0.35 * fcols[1][i] +
+                 0.42 * fcols[2][i] + 0.18 * fcols[3][i] -
+                 0.27 * fcols[4][i] + 0.002 * std::sin(t * 1.37);
+    }
+    const auto ret_df = make_frame(idx, {"returns"}, {ret});
+    const auto fac_df =
+        make_frame(idx, {"MKT", "SMB", "HML", "RMW", "CMA"}, fcols);
+
+    const fincore::FamaFrenchModel model{"5factor", 0.0002};
+    const auto rolling =
+        model.get_factor_exposures(ret_df, fac_df, std::size_t{40U});
+    const auto expanding =
+        model.get_factor_exposures(ret_df, fac_df, std::nullopt);
+
+    for (const std::size_t pos : {10U, 39U, 40U, 85U, 149U}) {
+        const std::size_t r_start = pos + 1U > 40U ? pos + 1U - 40U : 0U;
+        std::vector<timestamp> sub_idx(
+            idx.begin() + static_cast<std::ptrdiff_t>(r_start),
+            idx.begin() + static_cast<std::ptrdiff_t>(pos + 1U));
+        std::vector<double> sub_ret(
+            ret.begin() + static_cast<std::ptrdiff_t>(r_start),
+            ret.begin() + static_cast<std::ptrdiff_t>(pos + 1U));
+        std::vector<std::vector<double>> sub_f(5U);
+        for (std::size_t k = 0U; k < 5U; ++k) {
+            sub_f[k].assign(
+                fcols[k].begin() + static_cast<std::ptrdiff_t>(r_start),
+                fcols[k].begin() + static_cast<std::ptrdiff_t>(pos + 1U));
+        }
+        fincore::FamaFrenchModel ref{"5factor", 0.0002};
+        const auto fit = ref.fit(
+            make_frame(sub_idx, {"returns"}, {sub_ret}),
+            make_frame(sub_idx, {"MKT", "SMB", "HML", "RMW", "CMA"}, sub_f));
+        EXPECT_NEAR(rolling.get_column<double>("alpha")[pos], fit.alpha, 1e-12);
+        for (const auto& [fname, fbeta] : fit.betas) {
+            EXPECT_NEAR(rolling.get_column<double>(fname.c_str())[pos], fbeta,
+                        1e-12);
+        }
+    }
+    fincore::FamaFrenchModel full_ref{"5factor", 0.0002};
+    const auto full_fit = full_ref.fit(ret_df, fac_df);
+    EXPECT_NEAR(expanding.get_column<double>("alpha")[n - 1U], full_fit.alpha,
+                1e-12);
+    for (const auto& [fname, fbeta] : full_fit.betas) {
+        EXPECT_NEAR(expanding.get_column<double>(fname.c_str())[n - 1U], fbeta,
+                    1e-12);
+    }
+}
+
 }  // namespace

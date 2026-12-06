@@ -7,12 +7,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <limits>
+#include <numeric>
 #include <span>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <typeindex>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -25,19 +27,16 @@ struct transaction_fields {
     std::span<const double> prices;
 };
 
-struct raw_transaction {
-    std::string symbol;
+struct compact_block {
+    std::uint32_t sid;
     double amount;
     double price;
     timestamp datetime;
-    std::size_t position;
 };
 
-struct transaction_block {
-    std::string symbol;
-    double amount;
-    double price;
-    timestamp datetime;
+struct consolidated_panel {
+    std::vector<std::string> symbols;
+    std::vector<compact_block> blocks;
 };
 
 struct queued_lot {
@@ -132,7 +131,7 @@ bool gap_exceeds(const timestamp earlier,
     return gap > static_cast<std::uint64_t>(max_delta.count());
 }
 
-std::vector<transaction_block> consolidated_blocks(
+consolidated_panel consolidated_blocks(
     const dataframe& transactions,
     const std::string_view symbol_column_name,
     const std::string_view amount_column_name,
@@ -141,45 +140,103 @@ std::vector<transaction_block> consolidated_blocks(
     const auto fields = required_transaction_fields(
         transactions, symbol_column_name, amount_column_name, price_column_name);
     const auto& index = transactions.get_index();
-
-    std::vector<raw_transaction> rows;
-    rows.reserve(index.size());
-    for (std::size_t position = 0U; position < index.size(); ++position) {
-        rows.push_back({fields.symbols[position], fields.amounts[position],
-                        fields.prices[position], index[position], position});
+    const std::size_t n = index.size();
+    consolidated_panel panel;
+    if (n == 0U) {
+        return panel;
     }
-    std::stable_sort(rows.begin(), rows.end(), [](const raw_transaction& left,
-                                                  const raw_transaction& right) {
-        return std::tie(left.symbol, left.datetime, left.position) <
-               std::tie(right.symbol, right.datetime, right.position);
-    });
 
-    std::vector<transaction_block> blocks;
-    for (std::size_t position = 0U; position < rows.size();) {
-        const raw_transaction& first = rows[position];
+    std::unordered_map<std::string_view, std::uint32_t> raw_sym_map;
+    raw_sym_map.reserve(128U);
+    std::vector<std::string_view> sym_views;
+    std::vector<std::uint32_t> row_raw_sid(n);
+    for (std::size_t i = 0U; i < n; ++i) {
+        const std::string_view sv{fields.symbols[i]};
+        auto [it, ins] = raw_sym_map.try_emplace(
+            sv, static_cast<std::uint32_t>(sym_views.size()));
+        if (ins) {
+            sym_views.push_back(sv);
+        }
+        row_raw_sid[i] = it->second;
+    }
+    const std::size_t S = sym_views.size();
+    std::vector<std::size_t> sym_order(S);
+    std::iota(sym_order.begin(), sym_order.end(), 0U);
+    std::sort(sym_order.begin(), sym_order.end(),
+              [&sym_views](const std::size_t a, const std::size_t b) {
+                  return sym_views[a] < sym_views[b];
+              });
+    panel.symbols.reserve(S);
+    std::vector<std::uint32_t> raw_to_sorted(S);
+    for (std::size_t s = 0U; s < S; ++s) {
+        panel.symbols.emplace_back(sym_views[sym_order[s]]);
+        raw_to_sorted[sym_order[s]] = static_cast<std::uint32_t>(s);
+    }
+
+    std::vector<std::uint32_t> row_sid(n);
+    for (std::size_t i = 0U; i < n; ++i) {
+        row_sid[i] = raw_to_sorted[row_raw_sid[i]];
+    }
+
+    std::vector<std::uint32_t> order(n);
+    std::iota(order.begin(), order.end(), 0U);
+    bool already_sorted = true;
+    for (std::size_t i = 1U; i < n; ++i) {
+        if (row_sid[i] < row_sid[i - 1U] ||
+            (row_sid[i] == row_sid[i - 1U] && index[i] < index[i - 1U])) {
+            already_sorted = false;
+            break;
+        }
+    }
+    if (!already_sorted) {
+        std::sort(order.begin(), order.end(),
+                  [&row_sid, &index](const std::uint32_t a,
+                                     const std::uint32_t b) {
+                      const auto sa = row_sid[a];
+                      const auto sb = row_sid[b];
+                      if (sa != sb) {
+                          return sa < sb;
+                      }
+                      const auto da = index[a];
+                      const auto db = index[b];
+                      return (da < db) || (da == db && a < b);
+                  });
+    }
+
+    panel.blocks.reserve(n);
+    for (std::size_t pos = 0U; pos < n;) {
+        const std::uint32_t first_idx = order[pos];
+        const std::uint32_t first_sid = row_sid[first_idx];
+        const timestamp first_dt = index[first_idx];
         double amount = 0.0;
         double notional = 0.0;
-        std::size_t end = position;
+        std::size_t end = pos;
+        std::uint32_t prev_idx = first_idx;
         do {
-            amount += rows[end].amount;
-            notional += rows[end].amount * rows[end].price;
+            const std::uint32_t cur_idx = order[end];
+            const double cur_amt = fields.amounts[cur_idx];
+            amount += cur_amt;
+            notional += cur_amt * fields.prices[cur_idx];
+            prev_idx = cur_idx;
             ++end;
-        } while (end < rows.size() && rows[end].symbol == first.symbol &&
-                 same_direction(rows[end - 1U].amount, rows[end].amount) &&
-                 !gap_exceeds(rows[end - 1U].datetime, rows[end].datetime, max_delta));
+        } while (end < n && row_sid[order[end]] == first_sid &&
+                 same_direction(fields.amounts[prev_idx],
+                                fields.amounts[order[end]]) &&
+                 !gap_exceeds(index[prev_idx], index[order[end]], max_delta));
         const double vwap = amount == 0.0
                                 ? std::numeric_limits<double>::quiet_NaN()
                                 : notional / amount;
-        blocks.push_back({first.symbol, amount, vwap, first.datetime});
-        position = end;
+        panel.blocks.push_back({first_sid, amount, vwap, first_dt});
+        pos = end;
     }
-    return blocks;
+    return panel;
 }
 
-dataframe make_block_frame(const std::vector<transaction_block>& blocks,
+dataframe make_block_frame(const consolidated_panel& panel,
                            const std::string_view amount_column_name,
                            const std::string_view symbol_column_name,
                            const std::string_view price_column_name) {
+    const auto& blocks = panel.blocks;
     std::vector<timestamp> index;
     std::vector<std::string> symbols;
     std::vector<double> amounts;
@@ -190,7 +247,7 @@ dataframe make_block_frame(const std::vector<transaction_block>& blocks,
     prices.reserve(blocks.size());
     for (const auto& block : blocks) {
         index.push_back(block.datetime);
-        symbols.push_back(block.symbol);
+        symbols.push_back(panel.symbols[block.sid]);
         amounts.push_back(block.amount);
         prices.push_back(block.price);
     }
@@ -233,17 +290,20 @@ timestamp checked_duration(const timestamp earlier, const timestamp later) {
     return static_cast<timestamp>(difference);
 }
 
-std::vector<round_trip> fifo_round_trips(
-    const std::vector<transaction_block>& blocks) {
+std::vector<round_trip> fifo_round_trips(const consolidated_panel& panel) {
     std::vector<round_trip> result;
-    std::deque<queued_lot> lots;
-    std::string current_symbol;
+    result.reserve(panel.blocks.size() / 2U + 1U);
+    std::vector<queued_lot> lots;
+    lots.reserve(64U);
+    std::size_t head = 0U;
+    std::uint32_t current_sid = 0U;
     bool has_symbol = false;
 
-    for (const auto& block : blocks) {
-        if (!has_symbol || block.symbol != current_symbol) {
+    for (const auto& block : panel.blocks) {
+        if (!has_symbol || block.sid != current_sid) {
             lots.clear();
-            current_symbol = block.symbol;
+            head = 0U;
+            current_sid = block.sid;
             has_symbol = true;
         }
         if (std::isnan(block.amount) || block.amount == 0.0 ||
@@ -253,7 +313,8 @@ std::vector<round_trip> fifo_round_trips(
 
         const double signed_price = block.price * amount_sign(block.amount);
         double remaining = std::abs(block.amount);
-        if (lots.empty() || same_lot_direction(lots.back().signed_price, block.amount)) {
+        if (head == lots.size() ||
+            same_lot_direction(lots.back().signed_price, block.amount)) {
             lots.push_back({signed_price, remaining, block.datetime});
             continue;
         }
@@ -262,9 +323,9 @@ std::vector<round_trip> fifo_round_trips(
         double invested = 0.0;
         timestamp first_open_datetime{};
         bool matched_any = false;
-        while (remaining > 0.0 && !lots.empty() &&
-               !same_lot_direction(lots.front().signed_price, signed_price)) {
-            const queued_lot& previous = lots.front();
+        while (remaining > 0.0 && head < lots.size() &&
+               !same_lot_direction(lots[head].signed_price, signed_price)) {
+            queued_lot& previous = lots[head];
             if (!matched_any) {
                 first_open_datetime = previous.open_datetime;
                 matched_any = true;
@@ -274,11 +335,15 @@ std::vector<round_trip> fifo_round_trips(
             invested += std::abs(previous.signed_price) * matched;
 
             if (matched == previous.quantity) {
-                lots.pop_front();
+                ++head;
             } else {
-                lots.front().quantity -= matched;
+                previous.quantity -= matched;
             }
             remaining -= matched;
+        }
+        if (head == lots.size()) {
+            lots.clear();
+            head = 0U;
         }
         if (matched_any) {
             result.push_back({pnl,
@@ -286,7 +351,7 @@ std::vector<round_trip> fifo_round_trips(
                               block.datetime,
                               signed_price < 0.0,
                               invested != 0.0 ? pnl / invested : 0.0,
-                              block.symbol,
+                              panel.symbols[block.sid],
                               checked_duration(first_open_datetime, block.datetime)});
         }
         if (remaining > 0.0) {
@@ -392,12 +457,16 @@ double rt_median(std::vector<double> values) {
     if (values.empty()) {
         return rt_nan;
     }
-    std::sort(values.begin(), values.end());
     const std::size_t middle = values.size() / 2U;
+    std::nth_element(values.begin(),
+                     values.begin() + static_cast<std::ptrdiff_t>(middle),
+                     values.end());
     if (values.size() % 2U != 0U) {
         return values[middle];
     }
-    return (values[middle - 1U] + values[middle]) / 2.0;
+    const double lower = *std::max_element(
+        values.begin(), values.begin() + static_cast<std::ptrdiff_t>(middle));
+    return (lower + values[middle]) / 2.0;
 }
 
 double rt_sum(const std::vector<double>& values) {
@@ -637,19 +706,39 @@ round_trip_stats gen_round_trip_stats(
                                 "Largest losing trade"},
                3);
 
-    std::map<std::string, std::vector<double>> by_symbol;
+    std::unordered_map<std::string_view, std::uint32_t> sym_ids;
+    sym_ids.reserve(128U);
+    std::vector<std::string_view> sym_views;
+    std::vector<std::vector<double>> sym_buckets;
     for (std::size_t position = 0; position < returns.size(); ++position) {
-        by_symbol[symbols[position]].push_back(returns[position]);
+        const std::string_view sv{symbols[position]};
+        auto [it, ins] = sym_ids.try_emplace(
+            sv, static_cast<std::uint32_t>(sym_views.size()));
+        if (ins) {
+            sym_views.push_back(sv);
+            sym_buckets.emplace_back();
+        }
+        sym_buckets[it->second].push_back(returns[position]);
     }
+    std::vector<std::size_t> sym_order(sym_views.size());
+    std::iota(sym_order.begin(), sym_order.end(), 0U);
+    std::sort(sym_order.begin(), sym_order.end(),
+              [&sym_views](const std::size_t a, const std::size_t b) {
+                  return sym_views[a] < sym_views[b];
+              });
     const std::array<const char*, 8> symbol_stats{
         "Avg returns all round_trips", "Avg returns winning",
         "Avg returns losing", "Median returns all round_trips",
         "Median returns winning", "Median returns losing", "max", "min"};
     result.symbol_stat_labels.assign(symbol_stats.begin(), symbol_stats.end());
     result.symbol_values.assign(8U, {});
-    for (const auto& [symbol, values] : by_symbol) {
-        result.symbol_labels.push_back(symbol);
-        const auto stats = return_stats(values, {});
+    result.symbol_labels.reserve(sym_order.size());
+    for (auto& col : result.symbol_values) {
+        col.reserve(sym_order.size());
+    }
+    for (const std::size_t sid : sym_order) {
+        result.symbol_labels.emplace_back(sym_views[sid]);
+        const auto stats = return_stats(sym_buckets[sid], {});
         for (std::size_t index = 0; index < 8U; ++index) {
             result.symbol_values[index].push_back(stats[index]);
         }

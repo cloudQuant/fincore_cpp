@@ -12,6 +12,7 @@
 #include <limits>
 #include <map>
 #include <new>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -217,18 +218,82 @@ double population_standard_deviation(const std::span<const double> values) {
     return result;
 }
 
+struct welford_block_state {
+    std::uint32_t count{0U};
+    double mean{0.0};
+    double m2{0.0};
+};
+
+welford_block_state push_welford_obs(const welford_block_state& prev,
+                                     const double x) noexcept {
+    const std::uint32_t count = prev.count + 1U;
+    const double delta = x - prev.mean;
+    const double mean = prev.mean + delta / static_cast<double>(count);
+    const double m2 = prev.m2 + delta * (x - mean);
+    return {count, mean, m2};
+}
+
+welford_block_state merge_welford_states(const welford_block_state& a,
+                                         const welford_block_state& b) noexcept {
+    if (a.count == 0U) {
+        return b;
+    }
+    if (b.count == 0U) {
+        return a;
+    }
+    const std::uint32_t total = a.count + b.count;
+    const double n_a = static_cast<double>(a.count);
+    const double n_b = static_cast<double>(b.count);
+    const double n_tot = static_cast<double>(total);
+    const double delta = b.mean - a.mean;
+    const double mean = a.mean + delta * (n_b / n_tot);
+    const double m2 = a.m2 + b.m2 + delta * delta * (n_a * n_b / n_tot);
+    return {total, mean, m2};
+}
+
 std::vector<double> rolling_volatilities(const std::span<const double> returns) {
     std::vector<double> values;
-    if (returns.size() < minimum_volatility_observations) {
+    const std::size_t n = returns.size();
+    if (n < minimum_volatility_observations) {
         return values;
     }
-    values.reserve(returns.size() - minimum_volatility_observations + 1U);
-    for (std::size_t end{minimum_volatility_observations}; end <= returns.size();
-         ++end) {
-        const std::size_t start{
-            end > maximum_volatility_window ? end - maximum_volatility_window : 0U};
-        values.push_back(population_standard_deviation(
-            returns.subspan(start, end - start)));
+    constexpr std::size_t B = maximum_volatility_window;
+    std::vector<welford_block_state> prefix(n);
+    std::vector<welford_block_state> suffix(n);
+    for (std::size_t b0 = 0U; b0 < n; b0 += B) {
+        const std::size_t b1 = std::min(n, b0 + B);
+        welford_block_state acc{};
+        for (std::size_t i = b0; i < b1; ++i) {
+            acc = push_welford_obs(acc, returns[i]);
+            prefix[i] = acc;
+        }
+        welford_block_state rev{};
+        for (std::size_t i = b1; i > b0; --i) {
+            rev = push_welford_obs(rev, returns[i - 1U]);
+            suffix[i - 1U] = rev;
+        }
+    }
+    values.reserve(n - minimum_volatility_observations + 1U);
+    for (std::size_t end{minimum_volatility_observations}; end <= n; ++end) {
+        const std::size_t start{end > B ? end - B : 0U};
+        const std::size_t end_inc = end - 1U;
+        const welford_block_state st =
+            (start / B == end_inc / B)
+                ? prefix[end_inc]
+                : merge_welford_states(suffix[start], prefix[end_inc]);
+        if (!std::isfinite(st.m2) || !(st.m2 >= 0.0)) {
+            values.push_back(
+                population_standard_deviation(returns.subspan(start, end - start)));
+        } else {
+            const double variance = st.m2 / static_cast<double>(end - start);
+            const double sd = std::sqrt(variance);
+            if (!std::isfinite(sd)) {
+                values.push_back(population_standard_deviation(
+                    returns.subspan(start, end - start)));
+            } else {
+                values.push_back(sd);
+            }
+        }
     }
     return values;
 }
@@ -771,36 +836,54 @@ void validate_tilt_output_shape(const std::size_t row_count,
     }
 }
 
-std::vector<double> average_ranks(const std::span<const double> values) {
-    std::vector<std::pair<double, std::size_t>> ordered;
-    ordered.reserve(values.size());
-    for (std::size_t position{0U}; position < values.size(); ++position) {
-        ordered.emplace_back(values[position], position);
-    }
-    std::stable_sort(
-        ordered.begin(), ordered.end(),
-        [](const auto& left, const auto& right) {
-            return left.first < right.first;
-        });
+void average_ranks_into(const std::span<const double> values,
+                        std::vector<std::size_t>& order,
+                        std::vector<double>& ranks) {
+    const std::size_t n = values.size();
+    order.resize(n);
+    std::iota(order.begin(), order.end(), 0U);
+    std::sort(order.begin(), order.end(),
+              [&values](const std::size_t left, const std::size_t right) {
+                  const double lv = values[left];
+                  const double rv = values[right];
+                  return (lv < rv) || (lv == rv && left < right);
+              });
 
-    std::vector<double> ranks(values.size());
+    ranks.resize(n);
     std::size_t begin{0U};
-    while (begin < ordered.size()) {
+    while (begin < n) {
         std::size_t end{begin + 1U};
-        while (end < ordered.size() &&
-               ordered[end].first == ordered[begin].first) {
+        while (end < n && values[order[end]] == values[order[begin]]) {
             ++end;
         }
         const double rank{
-            (static_cast<double>(begin + 1U) + static_cast<double>(end)) /
-            2.0};
+            (static_cast<double>(begin + 1U) + static_cast<double>(end)) / 2.0};
         require_finite(rank, "style tilt rank is not finite");
         for (std::size_t position{begin}; position < end; ++position) {
-            ranks[ordered[position].second] = rank;
+            ranks[order[position]] = rank;
         }
         begin = end;
     }
-    return ranks;
+}
+
+double median_from_scratch(const std::span<const double> values,
+                           std::vector<double>& scratch,
+                           const char* const message) {
+    scratch.assign(values.begin(), values.end());
+    const std::size_t n = scratch.size();
+    const std::size_t mid = n / 2U;
+    std::nth_element(scratch.begin(),
+                     scratch.begin() + static_cast<std::ptrdiff_t>(mid),
+                     scratch.end());
+    double med = scratch[mid];
+    if (n % 2U == 0U) {
+        const double lo = *std::max_element(
+            scratch.begin(),
+            scratch.begin() + static_cast<std::ptrdiff_t>(mid));
+        med = 0.5 * (lo + med);
+    }
+    require_finite(med, message);
+    return med;
 }
 
 double sample_standard_deviation(const std::span<const double> values,
@@ -874,29 +957,119 @@ dataframe calculate_style_tilts_impl(const dataframe& asset_returns,
     require_finite(asset_count_as_double,
                    "style tilt asset count is not representable");
 
-    for (std::size_t output_row{0U}; output_row < output_rows; ++output_row) {
-        const std::size_t input_row{effective_window + output_row};
-        const std::size_t momentum_count{std::min(window, input_row)};
-        const std::size_t momentum_start{input_row - momentum_count};
-        const std::size_t volatility_count{
-            std::min(maximum_volatility_window, input_row)};
-        const std::size_t volatility_start{input_row - volatility_count};
+    // Precompute O(T * N) block-anchored two-way product (momentum) and Welford
+    // (volatility) scans across all assets, storing transposed [output_row * N + asset]
+    // for contiguous cross-sectional reads.
+    std::vector<double> pre_mom(output_rows * asset_count);
+    std::vector<double> pre_vol(output_rows * asset_count);
+    const std::size_t B_mom = std::max<std::size_t>(window, 1U);
+    constexpr std::size_t B_vol = maximum_volatility_window;
+    std::vector<double> prod_pref(row_count);
+    std::vector<double> prod_suff(row_count);
+    std::vector<welford_block_state> vol_pref(row_count);
+    std::vector<welford_block_state> vol_suff(row_count);
 
-        for (std::size_t asset{0U}; asset < asset_count; ++asset) {
-            latest[asset] = inputs.values[asset][input_row - 1U];
-            cumulative[asset] = compounded_return(
-                inputs.values[asset], momentum_start, momentum_count);
-            volatilities[asset] = sample_standard_deviation(
-                inputs.values[asset], volatility_start, volatility_count);
+    for (std::size_t asset{0U}; asset < asset_count; ++asset) {
+        const auto vals = inputs.values[asset];
+        for (std::size_t b0 = 0U; b0 < row_count; b0 += B_mom) {
+            const std::size_t b1 = std::min(row_count, b0 + B_mom);
+            double p = 1.0;
+            for (std::size_t i = b0; i < b1; ++i) {
+                const double mult = 1.0 + vals[i];
+                require_finite(mult,
+                               "style analysis momentum multiplier is not finite");
+                p *= mult;
+                prod_pref[i] = p;
+            }
+            double q = 1.0;
+            for (std::size_t i = b1; i > b0; --i) {
+                q *= (1.0 + vals[i - 1U]);
+                prod_suff[i - 1U] = q;
+            }
+        }
+        for (std::size_t b0 = 0U; b0 < row_count; b0 += B_vol) {
+            const std::size_t b1 = std::min(row_count, b0 + B_vol);
+            welford_block_state acc{};
+            for (std::size_t i = b0; i < b1; ++i) {
+                acc = push_welford_obs(acc, vals[i]);
+                vol_pref[i] = acc;
+            }
+            welford_block_state rev{};
+            for (std::size_t i = b1; i > b0; --i) {
+                rev = push_welford_obs(rev, vals[i - 1U]);
+                vol_suff[i - 1U] = rev;
+            }
         }
 
-        const auto size_ranks = average_ranks(latest);
-        const auto value_ranks = average_ranks(cumulative);
-        const double volatility_median{checked_median(
-            volatilities, "style tilt volatility median is not finite")};
-        const double one_third{asset_count_as_double / 3.0};
-        const double two_thirds{2.0 * asset_count_as_double / 3.0};
-        const double one_half{asset_count_as_double / 2.0};
+        for (std::size_t output_row{0U}; output_row < output_rows; ++output_row) {
+            const std::size_t input_row{effective_window + output_row};
+            const std::size_t end_inc{input_row - 1U};
+
+            const std::size_t mom_cnt{std::min(window, input_row)};
+            const std::size_t mom_start{input_row - mom_cnt};
+            const double wealth =
+                (mom_start / B_mom == end_inc / B_mom)
+                    ? prod_pref[end_inc]
+                    : (prod_suff[mom_start] * prod_pref[end_inc]);
+            if (!std::isfinite(wealth) || !std::isfinite(wealth - 1.0)) {
+                pre_mom[output_row * asset_count + asset] =
+                    compounded_return(vals, mom_start, mom_cnt);
+            } else {
+                pre_mom[output_row * asset_count + asset] = wealth - 1.0;
+            }
+
+            const std::size_t vol_cnt{
+                std::min(maximum_volatility_window, input_row)};
+            const std::size_t vol_start{input_row - vol_cnt};
+            if (vol_cnt < 2U) {
+                pre_vol[output_row * asset_count + asset] =
+                    sample_standard_deviation(vals, vol_start, vol_cnt);
+            } else {
+                const welford_block_state st =
+                    (vol_start / B_vol == end_inc / B_vol)
+                        ? vol_pref[end_inc]
+                        : merge_welford_states(vol_suff[vol_start],
+                                               vol_pref[end_inc]);
+                if (!std::isfinite(st.m2) || !(st.m2 >= 0.0)) {
+                    pre_vol[output_row * asset_count + asset] =
+                        sample_standard_deviation(vals, vol_start, vol_cnt);
+                } else {
+                    const double sd = std::sqrt(
+                        st.m2 / static_cast<double>(vol_cnt - 1U));
+                    if (!std::isfinite(sd)) {
+                        pre_vol[output_row * asset_count + asset] =
+                            sample_standard_deviation(vals, vol_start, vol_cnt);
+                    } else {
+                        pre_vol[output_row * asset_count + asset] = sd;
+                    }
+                }
+            }
+        }
+    }
+
+    std::vector<std::size_t> rank_order;
+    std::vector<double> size_ranks;
+    std::vector<double> value_ranks;
+    std::vector<double> vol_scratch;
+    const double one_third{asset_count_as_double / 3.0};
+    const double two_thirds{2.0 * asset_count_as_double / 3.0};
+    const double one_half{asset_count_as_double / 2.0};
+
+    for (std::size_t output_row{0U}; output_row < output_rows; ++output_row) {
+        const std::size_t input_row{effective_window + output_row};
+        const double* mom_row = pre_mom.data() + output_row * asset_count;
+        const double* vol_row = pre_vol.data() + output_row * asset_count;
+        for (std::size_t asset{0U}; asset < asset_count; ++asset) {
+            latest[asset] = inputs.values[asset][input_row - 1U];
+            cumulative[asset] = mom_row[asset];
+            volatilities[asset] = vol_row[asset];
+        }
+
+        average_ranks_into(latest, rank_order, size_ranks);
+        average_ranks_into(cumulative, rank_order, value_ranks);
+        const double volatility_median{median_from_scratch(
+            volatilities, vol_scratch,
+            "style tilt volatility median is not finite")};
 
         for (std::size_t asset{0U}; asset < asset_count; ++asset) {
             output_columns[tilt_column_index(0U, asset, 0U, asset_count)]

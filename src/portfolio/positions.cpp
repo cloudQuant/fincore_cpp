@@ -131,16 +131,20 @@ std::vector<output_column> percent_allocation_columns(
     return result;
 }
 
-double median(std::vector<double> values) {
+double median_inplace(std::vector<double>& values) {
     if (values.empty()) {
         return nan;
     }
-    std::ranges::sort(values);
     const std::size_t midpoint = values.size() / 2U;
+    std::nth_element(values.begin(),
+                     values.begin() + static_cast<std::ptrdiff_t>(midpoint),
+                     values.end());
     if (values.size() % 2U != 0U) {
         return values[midpoint];
     }
-    return (values[midpoint - 1U] + values[midpoint]) / 2.0;
+    const double lo = *std::max_element(
+        values.begin(), values.begin() + static_cast<std::ptrdiff_t>(midpoint));
+    return (lo + values[midpoint]) / 2.0;
 }
 
 }  // namespace
@@ -187,7 +191,9 @@ dataframe get_max_median_position_concentration(
     const auto columns = numeric_columns(positions);
     const auto* cash =
         optional_cash_column(positions, columns, cash_column_name);
-    const std::string cash_name = checked_cash_column_name(cash_column_name);
+    const std::size_t cash_idx =
+        cash != nullptr ? static_cast<std::size_t>(cash - columns.data())
+                        : columns.size();
     const std::size_t row_count = positions.get_index().size();
     auto allocations = percent_allocation_columns(columns, row_count);
     std::vector<double> max_long_values(row_count, nan);
@@ -195,29 +201,35 @@ dataframe get_max_median_position_concentration(
     std::vector<double> median_short_values(row_count, nan);
     std::vector<double> max_short_values(row_count, nan);
 
+    std::vector<double> long_allocations;
+    std::vector<double> short_allocations;
+    long_allocations.reserve(allocations.size());
+    short_allocations.reserve(allocations.size());
     for (std::size_t row = 0U; row < row_count; ++row) {
-        std::vector<double> long_allocations;
-        std::vector<double> short_allocations;
-        long_allocations.reserve(allocations.size());
-        short_allocations.reserve(allocations.size());
+        long_allocations.clear();
+        short_allocations.clear();
+        double max_l = -std::numeric_limits<double>::infinity();
+        double min_s = std::numeric_limits<double>::infinity();
         for (std::size_t column = 0U; column < allocations.size(); ++column) {
-            if (cash != nullptr && allocations[column].name == cash_name) {
+            if (column == cash_idx) {
                 continue;
             }
             const double allocation = allocations[column].values[row];
             if (allocation > 0.0) {
                 long_allocations.push_back(allocation);
+                max_l = std::max(max_l, allocation);
             } else if (allocation < 0.0) {
                 short_allocations.push_back(allocation);
+                min_s = std::min(min_s, allocation);
             }
         }
         if (!long_allocations.empty()) {
-            max_long_values[row] = *std::ranges::max_element(long_allocations);
-            median_long_values[row] = median(std::move(long_allocations));
+            max_long_values[row] = max_l;
+            median_long_values[row] = median_inplace(long_allocations);
         }
         if (!short_allocations.empty()) {
-            median_short_values[row] = median(short_allocations);
-            max_short_values[row] = *std::ranges::min_element(short_allocations);
+            median_short_values[row] = median_inplace(short_allocations);
+            max_short_values[row] = min_s;
         }
     }
     return make_frame(positions.get_index(),
@@ -232,23 +244,25 @@ dataframe gross_lev(const dataframe& positions,
     const auto columns = numeric_columns(positions);
     const auto* cash =
         optional_cash_column(positions, columns, cash_column_name);
-    const std::string cash_name = checked_cash_column_name(cash_column_name);
+    const std::size_t cash_idx =
+        cash != nullptr ? static_cast<std::size_t>(cash - columns.data())
+                        : columns.size();
     const std::size_t row_count = positions.get_index().size();
     std::vector<double> values(row_count, nan);
 
     for (std::size_t row = 0U; row < row_count; ++row) {
         double gross_exposure = 0.0;
-        for (const auto& column : columns) {
-            if (cash != nullptr && column.name == cash_name) {
-                continue;
-            }
-            const double value = column.values[row];
+        double total = 0.0;
+        for (std::size_t col = 0U; col < columns.size(); ++col) {
+            const double value = columns[col].values[row];
             if (!std::isnan(value)) {
-                gross_exposure += std::abs(value);
+                total += value;
+                if (col != cash_idx) {
+                    gross_exposure += std::abs(value);
+                }
             }
         }
-        values[row] = finite_or_nan(
-            gross_exposure / row_sum_skipping_nan(columns, row));
+        values[row] = finite_or_nan(gross_exposure / total);
     }
     return make_frame(positions.get_index(), {{"gross_lev", std::move(values)}});
 }
@@ -455,7 +469,7 @@ std::vector<double> divide_or_zero(std::vector<double> numerator,
     return numerator;
 }
 
-double linear_quantile(std::vector<double> values, const double q) {
+double linear_quantile_inplace(std::vector<double>& values, const double q) {
     values.erase(std::remove_if(values.begin(), values.end(),
                                 [](const double value) {
                                     return std::isnan(value);
@@ -464,18 +478,23 @@ double linear_quantile(std::vector<double> values, const double q) {
     if (values.empty()) {
         return std::nan("");
     }
-    std::sort(values.begin(), values.end());
     const double virtual_index =
-        static_cast<double>(values.size() - 1) * q;
+        static_cast<double>(values.size() - 1U) * q;
     const auto lower = static_cast<std::size_t>(std::floor(virtual_index));
     const auto upper = static_cast<std::size_t>(std::ceil(virtual_index));
+    std::nth_element(values.begin(),
+                     values.begin() + static_cast<std::ptrdiff_t>(upper),
+                     values.end());
     if (lower == upper) {
         return values[lower];
     }
-    const double difference = values[upper] - values[lower];
+    const double v_upper = values[upper];
+    const double v_lower = *std::max_element(
+        values.begin(), values.begin() + static_cast<std::ptrdiff_t>(upper));
+    const double difference = v_upper - v_lower;
     const double fraction = virtual_index - static_cast<double>(lower);
-    return fraction < 0.5 ? values[lower] + difference * fraction
-                          : values[upper] - difference * (1.0 - fraction);
+    return fraction < 0.5 ? v_lower + difference * fraction
+                          : v_upper - difference * (1.0 - fraction);
 }
 
 }  // namespace
@@ -527,19 +546,30 @@ dataframe compute_style_factor_exposures(
     require_same_wide_index(positions, risk_factors);
     const auto assets = asset_column_names(positions, cash_name);
     const std::size_t rows = positions.get_index().size();
+    std::vector<const std::vector<double>*> pos_cols;
+    std::vector<const std::vector<double>*> fac_cols;
+    pos_cols.reserve(assets.size());
+    fac_cols.reserve(assets.size());
+    for (const auto& asset : assets) {
+        pos_cols.push_back(&positions.get_column<double>(asset.c_str()));
+        fac_cols.push_back(risk_factors.has_column(asset.c_str())
+                               ? &risk_factors.get_column<double>(asset.c_str())
+                               : nullptr);
+    }
     std::vector<double> exposure(rows, 0.0);
     for (std::size_t row = 0; row < rows; ++row) {
         double numerator = 0.0;
         double gross = 0.0;
-        for (const auto& asset : assets) {
-            const double position =
-                positions.get_column<double>(asset.c_str())[row];
+        for (std::size_t a = 0U; a < assets.size(); ++a) {
+            const double position = (*pos_cols[a])[row];
             if (std::isnan(position)) {
                 continue;
             }
             gross += std::fabs(position);
             const auto& factor_values =
-                risk_factors.get_column<double>(asset.c_str());
+                fac_cols[a] != nullptr
+                    ? *fac_cols[a]
+                    : risk_factors.get_column<double>(assets[a].c_str());
             if (!std::isnan(factor_values[row])) {
                 numerator += position * factor_values[row];
             }
@@ -549,7 +579,7 @@ dataframe compute_style_factor_exposures(
             exposure[row] = std::isfinite(value) ? value : 0.0;
         }
     }
-    return make_frame(positions.get_index(), {{"exposure", exposure}});
+    return make_frame(positions.get_index(), {{"exposure", std::move(exposure)}});
 }
 
 namespace {
@@ -719,18 +749,30 @@ exposure_bundle compute_volume_exposures(
         }
     }
 
+    std::vector<const std::vector<double>*> share_cols;
+    std::vector<const std::vector<double>*> vol_cols;
+    share_cols.reserve(common.size());
+    vol_cols.reserve(common.size());
+    for (const auto& column : common) {
+        share_cols.push_back(&shares_held.get_column<double>(column.c_str()));
+        vol_cols.push_back(&volumes.get_column<double>(column.c_str()));
+    }
     std::vector<double> long_values(index.size(), 0.0);
     std::vector<double> short_values(index.size(), 0.0);
     std::vector<double> gross_values(index.size(), 0.0);
+    std::vector<double> long_fraction;
+    std::vector<double> short_fraction;
+    std::vector<double> gross_fraction;
+    long_fraction.reserve(common.size());
+    short_fraction.reserve(common.size());
+    gross_fraction.reserve(common.size());
     for (std::size_t row = 0; row < index.size(); ++row) {
-        std::vector<double> long_fraction;
-        std::vector<double> short_fraction;
-        std::vector<double> gross_fraction;
-        for (const auto& column : common) {
-            const double share =
-                shares_held.get_column<double>(column.c_str())[row];
-            const double volume =
-                volumes.get_column<double>(column.c_str())[row];
+        long_fraction.clear();
+        short_fraction.clear();
+        gross_fraction.clear();
+        for (std::size_t c = 0U; c < common.size(); ++c) {
+            const double share = (*share_cols[c])[row];
+            const double volume = (*vol_cols[c])[row];
             if (std::isnan(share) || share == 0.0 || std::isnan(volume) ||
                 volume == 0.0) {
                 continue;
@@ -743,9 +785,12 @@ exposure_bundle compute_volume_exposures(
             }
             gross_fraction.push_back(std::fabs(fraction));
         }
-        long_values[row] = 100.0 * linear_quantile(long_fraction, percentile);
-        short_values[row] = 100.0 * linear_quantile(short_fraction, percentile);
-        gross_values[row] = 100.0 * linear_quantile(gross_fraction, percentile);
+        long_values[row] =
+            100.0 * linear_quantile_inplace(long_fraction, percentile);
+        short_values[row] =
+            100.0 * linear_quantile_inplace(short_fraction, percentile);
+        gross_values[row] =
+            100.0 * linear_quantile_inplace(gross_fraction, percentile);
         if (!std::isfinite(long_values[row])) {
             long_values[row] = 0.0;
         }

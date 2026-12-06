@@ -5,14 +5,17 @@
 #include <fincore/errors.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <map>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <typeindex>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -446,21 +449,305 @@ dataframe FamaFrenchModel::get_factor_exposures(
     const dataframe& returns, const dataframe& factor_data,
     const std::optional<std::size_t> rolling_window,
     const std::string_view returns_column) const {
-    if (returns.get_index() != factor_data.get_index()) {
+    const auto& index = returns.get_index();
+    if (index != factor_data.get_index()) {
         throw fincore_error{validation_error(
             "returns and factor_data must share the same index", "returns")};
     }
     const std::string column = resolve_returns_column(returns, returns_column);
-    std::vector<std::string_view> return_columns{column};
-    std::vector<double> alpha_values;
-    std::vector<std::vector<double>> beta_values(factors_.size());
-    const auto& index = returns.get_index();
-    alpha_values.reserve(index.size());
-    for (auto& values : beta_values) {
-        values.reserve(index.size());
+    const std::size_t N = index.size();
+    const std::size_t K = factors_.size();
+    const std::size_t P = K + 1U;
+    const double nan_val = std::numeric_limits<double>::quiet_NaN();
+
+    std::vector<double> alpha_values(N, nan_val);
+    std::vector<std::vector<double>> beta_values(K, std::vector<double>(N, nan_val));
+
+    if (N > K && P <= 6U) {
+        const auto ret_span = require_double_column(returns, column);
+        std::array<std::span<const double>, 5> fac_spans{};
+        for (std::size_t k = 0U; k < K; ++k) {
+            fac_spans[k] = require_double_column(factor_data, factors_[k]);
+        }
+
+        bool all_clean = std::isfinite(risk_free_rate_);
+        if (all_clean) {
+            bool sorted_strict = true;
+            for (std::size_t i = 1U; i < N; ++i) {
+                if (!(index[i] > index[i - 1U])) {
+                    sorted_strict = false;
+                    break;
+                }
+            }
+            if (!sorted_strict) {
+                std::unordered_set<timestamp> seen;
+                seen.reserve(N);
+                for (const timestamp ts : index) {
+                    if (!seen.insert(ts).second) {
+                        all_clean = false;
+                        break;
+                    }
+                }
+            }
+        }
+        if (all_clean) {
+            for (std::size_t i = 0U; i < N && all_clean; ++i) {
+                if (!std::isfinite(ret_span[i])) {
+                    all_clean = false;
+                    break;
+                }
+                for (std::size_t k = 0U; k < K; ++k) {
+                    if (!std::isfinite(fac_spans[k][i])) {
+                        all_clean = false;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (all_clean) {
+            struct qr_state {
+                std::array<double, 42> r{};
+                double max_scale{1.0};
+            };
+            const auto absorb_row = [&](qr_state& st,
+                                        std::array<double, 7>& v,
+                                        const std::size_t start_col) {
+                for (std::size_t col = start_col; col < P; ++col) {
+                    const double x = v[col];
+                    if (x == 0.0) {
+                        continue;
+                    }
+                    const double d = st.r[col * 7U + col];
+                    const double ad = std::abs(d);
+                    const double ax = std::abs(x);
+                    const double h =
+                        (ad < 1e150 && ax < 1e150 && (ad > 1e-150 || ax > 1e-150))
+                            ? std::sqrt(d * d + x * x)
+                            : std::hypot(d, x);
+                    const double inv_h = 1.0 / h;
+                    const double c = d * inv_h;
+                    const double s = x * inv_h;
+                    st.r[col * 7U + col] = h;
+                    for (std::size_t j = col + 1U; j <= P; ++j) {
+                        const double rj = st.r[col * 7U + j];
+                        const double vj = v[j];
+                        st.r[col * 7U + j] = c * rj + s * vj;
+                        v[j] = -s * rj + c * vj;
+                    }
+                }
+            };
+            const auto push_obs = [&](qr_state& st, const std::size_t row) {
+                std::array<double, 7> v{};
+                v[0] = 1.0;
+                for (std::size_t k = 0U; k < K; ++k) {
+                    const double raw = fac_spans[k][row];
+                    v[k + 1U] = raw;
+                    st.max_scale = std::max(st.max_scale, std::abs(raw));
+                }
+                v[P] = ret_span[row] - risk_free_rate_;
+                absorb_row(st, v, 0U);
+            };
+            const auto merge_qr = [&](const qr_state& a, const qr_state& b) {
+                qr_state out = a;
+                out.max_scale = std::max(a.max_scale, b.max_scale);
+                for (std::size_t r = 0U; r < P; ++r) {
+                    std::array<double, 7> v{};
+                    bool non_zero = false;
+                    for (std::size_t j = r; j <= P; ++j) {
+                        v[j] = b.r[r * 7U + j];
+                        if (j < P && v[j] != 0.0) {
+                            non_zero = true;
+                        }
+                    }
+                    if (non_zero) {
+                        absorb_row(out, v, r);
+                    }
+                }
+                return out;
+            };
+
+            const bool use_rolling =
+                rolling_window.has_value() && *rolling_window > 0U;
+            const std::size_t B = use_rolling ? *rolling_window : N;
+            std::vector<qr_state> prefix;
+            std::vector<qr_state> suffix;
+            if (use_rolling) {
+                prefix.resize(N);
+                suffix.resize(N);
+                for (std::size_t b0 = 0U; b0 < N; b0 += B) {
+                    const std::size_t b1 = std::min(N, b0 + B);
+                    qr_state acc{};
+                    for (std::size_t i = b0; i < b1; ++i) {
+                        push_obs(acc, i);
+                        prefix[i] = acc;
+                    }
+                    qr_state rev{};
+                    for (std::size_t i = b1; i > b0; --i) {
+                        push_obs(rev, i - 1U);
+                        suffix[i - 1U] = rev;
+                    }
+                }
+            }
+
+            std::vector<double> qr_mat;
+            std::vector<double> qr_rhs;
+            const auto solve_qr_window = [&](const std::size_t start,
+                                             const std::size_t end,
+                                             std::array<double, 6>& coef_out) {
+                const std::size_t W = end - start;
+                qr_mat.assign(W * P, 1.0);
+                qr_rhs.resize(W);
+                double scale = 1.0;
+                for (std::size_t r = 0U; r < W; ++r) {
+                    qr_rhs[r] = ret_span[start + r] - risk_free_rate_;
+                    if (!std::isfinite(qr_rhs[r])) {
+                        throw input_error{
+                            "factor regression selected values must be finite"};
+                    }
+                    for (std::size_t k = 0U; k < K; ++k) {
+                        const double v = fac_spans[k][start + r];
+                        qr_mat[r * P + k + 1U] = v;
+                        scale = std::max(scale, std::abs(v));
+                    }
+                }
+                const double dim = static_cast<double>(W > P ? W : P);
+                const double rel_tol =
+                    std::numeric_limits<double>::epsilon() * dim;
+                for (std::size_t col = 0U; col < P; ++col) {
+                    const std::size_t diag = col * P + col;
+                    double tail = 0.0;
+                    for (std::size_t r = col + 1U; r < W; ++r) {
+                        tail = std::hypot(tail, qr_mat[r * P + col]);
+                    }
+                    const double lead = qr_mat[diag];
+                    if (tail != 0.0) {
+                        const double beta =
+                            -std::copysign(std::hypot(lead, tail), lead);
+                        const double denom = lead - beta;
+                        if (denom == 0.0 || !std::isfinite(denom)) {
+                            throw input_error{
+                                "factor regression design is rank deficient"};
+                        }
+                        const double tau = (beta - lead) / beta;
+                        qr_mat[diag] = beta;
+                        for (std::size_t r = col + 1U; r < W; ++r) {
+                            qr_mat[r * P + col] /= denom;
+                        }
+                        for (std::size_t tgt = col + 1U; tgt < P; ++tgt) {
+                            double proj = qr_mat[col * P + tgt];
+                            for (std::size_t r = col + 1U; r < W; ++r) {
+                                proj += qr_mat[r * P + col] *
+                                        qr_mat[r * P + tgt];
+                            }
+                            proj *= tau;
+                            qr_mat[col * P + tgt] -= proj;
+                            for (std::size_t r = col + 1U; r < W; ++r) {
+                                qr_mat[r * P + tgt] -=
+                                    qr_mat[r * P + col] * proj;
+                            }
+                        }
+                        double rproj = qr_rhs[col];
+                        for (std::size_t r = col + 1U; r < W; ++r) {
+                            rproj += qr_mat[r * P + col] * qr_rhs[r];
+                        }
+                        rproj *= tau;
+                        qr_rhs[col] -= rproj;
+                        for (std::size_t r = col + 1U; r < W; ++r) {
+                            qr_rhs[r] -= qr_mat[r * P + col] * rproj;
+                        }
+                    }
+                    const double dmag = std::abs(qr_mat[diag]);
+                    if (!std::isfinite(dmag) || !(dmag / scale > rel_tol)) {
+                        throw input_error{
+                            "factor regression design is rank deficient"};
+                    }
+                }
+                for (std::size_t off = 0U; off < P; ++off) {
+                    const std::size_t r = P - 1U - off;
+                    double val = qr_rhs[r];
+                    for (std::size_t c = r + 1U; c < P; ++c) {
+                        val -= qr_mat[r * P + c] * coef_out[c];
+                    }
+                    val /= qr_mat[r * P + r];
+                    if (!std::isfinite(val)) {
+                        throw input_error{
+                            "factor regression numerical intermediate is not finite"};
+                    }
+                    coef_out[r] = val;
+                }
+            };
+
+            qr_state expanding{};
+            for (std::size_t position = 0U; position < N; ++position) {
+                if (!use_rolling) {
+                    push_obs(expanding, position);
+                }
+                const std::size_t start =
+                    use_rolling
+                        ? (position + 1U > B ? position + 1U - B : 0U)
+                        : 0U;
+                const std::size_t end = position + 1U;
+                if (!(end > start && end - start > K)) {
+                    continue;
+                }
+                const qr_state st =
+                    !use_rolling
+                        ? expanding
+                        : ((start / B == position / B)
+                               ? prefix[position]
+                               : merge_qr(suffix[start], prefix[position]));
+                const std::size_t W = end - start;
+                const double guard_tol = 1e-3;
+                bool fast_ok = std::isfinite(st.max_scale);
+                for (std::size_t i = 0U; i < P && fast_ok; ++i) {
+                    const double dmag = std::abs(st.r[i * 7U + i]);
+                    if (!std::isfinite(dmag) ||
+                        !(dmag / st.max_scale > guard_tol)) {
+                        fast_ok = false;
+                    }
+                }
+                std::array<double, 6> coef{};
+                if (fast_ok) {
+                    for (std::size_t off = 0U; off < P; ++off) {
+                        const std::size_t i = P - 1U - off;
+                        double s = st.r[i * 7U + P];
+                        for (std::size_t j = i + 1U; j < P; ++j) {
+                            s -= st.r[i * 7U + j] * coef[j];
+                        }
+                        coef[i] = s / st.r[i * 7U + i];
+                        if (!std::isfinite(coef[i])) {
+                            fast_ok = false;
+                        }
+                    }
+                }
+                if (!fast_ok) {
+                    solve_qr_window(start, end, coef);
+                }
+                alpha_values[position] = coef[0];
+                for (std::size_t k = 0U; k < K; ++k) {
+                    beta_values[k][position] = coef[k + 1U];
+                }
+            }
+
+            dataframe exposures;
+            exposures.load_index(
+                std::vector<timestamp>{index.begin(), index.end()});
+            exposures.load_column<double>(factor_regression_alpha_name.data(),
+                                          std::move(alpha_values),
+                                          hmdf::nan_policy::dont_pad_with_nans);
+            for (std::size_t factor = 0U; factor < K; ++factor) {
+                exposures.load_column<double>(
+                    std::string{factors_[factor]}.c_str(),
+                    std::move(beta_values[factor]),
+                    hmdf::nan_policy::dont_pad_with_nans);
+            }
+            return exposures;
+        }
     }
 
-    for (std::size_t position = 0U; position < index.size(); ++position) {
+    std::vector<std::string_view> return_columns{column};
+    for (std::size_t position = 0U; position < N; ++position) {
         const std::size_t start =
             rolling_window.has_value() && *rolling_window > 0U
                 ? (position + 1U > *rolling_window
@@ -468,7 +755,7 @@ dataframe FamaFrenchModel::get_factor_exposures(
                        : 0U)
                 : 0U;
         const std::size_t end = position + 1U;
-        if (end > start && end - start > factors_.size()) {
+        if (end > start && end - start > K) {
             const auto window_returns = slice_frame(
                 returns, start, end, return_columns, risk_free_rate_);
             const auto window_factors =
@@ -477,14 +764,9 @@ dataframe FamaFrenchModel::get_factor_exposures(
                 window_returns, window_factors, factors_, column);
             const auto& coefficients = regression.coefficients.get_column<double>(
                 factor_regression_coefficient_column.data());
-            alpha_values.push_back(coefficients.front());
-            for (std::size_t factor = 0U; factor < factors_.size(); ++factor) {
-                beta_values[factor].push_back(coefficients[factor + 1U]);
-            }
-        } else {
-            alpha_values.push_back(std::nan(""));
-            for (auto& values : beta_values) {
-                values.push_back(std::nan(""));
+            alpha_values[position] = coefficients.front();
+            for (std::size_t factor = 0U; factor < K; ++factor) {
+                beta_values[factor][position] = coefficients[factor + 1U];
             }
         }
     }
@@ -494,7 +776,7 @@ dataframe FamaFrenchModel::get_factor_exposures(
     exposures.load_column<double>(factor_regression_alpha_name.data(),
                                   std::move(alpha_values),
                                   hmdf::nan_policy::dont_pad_with_nans);
-    for (std::size_t factor = 0U; factor < factors_.size(); ++factor) {
+    for (std::size_t factor = 0U; factor < K; ++factor) {
         exposures.load_column<double>(std::string{factors_[factor]}.c_str(),
                                       std::move(beta_values[factor]),
                                       hmdf::nan_policy::dont_pad_with_nans);
