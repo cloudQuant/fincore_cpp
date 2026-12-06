@@ -1,5 +1,15 @@
 # Fincore C++ — Iteration Plan Index
 
+## Iteration 10 — Align with `fincore v0.5.2`, Cross-Domain Native Acceleration & C++23 Quality — 2026-12-06
+
+[Iteration 10: `fincore v0.5.2` alignment, native C++23 performance & code quality](iteration-10-v052-alignment-perf-quality/README.md)
+audits `fincore_cpp` (`8a1174f`) against upstream `fincore v0.5.2` (`3a47321`,
+covering Iterations 50–53 bug/security remediations and 12.8×–228× pure-Python
+vectorizations) and defines Phases `P126–P139` (`NOT_RUN`) across:
+[requirements](iteration-10-v052-alignment-perf-quality/requirements.md),
+[design](iteration-10-v052-alignment-perf-quality/design.md), and
+[acceptance](iteration-10-v052-alignment-perf-quality/acceptance.md).
+
 ## Performance delivery closeout — 2026-10-25
 
 [Iteration 9: at least 30x, aiming for 100x end-to-end performance](iteration-9-performance-30x-100x/README.md)
@@ -62,6 +72,7 @@ Start with the [review findings](review-2026-10-23.md), the
 | 7 | [requirements](iteration-7-latest-fincore-alignment/requirements.md) | [design](iteration-7-latest-fincore-alignment/design.md) | [acceptance](iteration-7-latest-fincore-alignment/acceptance.md) | 94–99: freeze/re-pin, research corrections, compute reuse, export/hash/positions, measured closeout; NOT_RUN |
 | 8 | [requirements](iteration-8-full-python-parity/requirements.md) | [design](iteration-8-full-python-parity/design.md) | [acceptance](iteration-8-full-python-parity/acceptance.md) | 100–110: native parity; see dated execution record above |
 | 9 | [requirements](iteration-9-performance-30x-100x/requirements.md) | [design](iteration-9-performance-30x-100x/design.md) | [acceptance](iteration-9-performance-30x-100x/acceptance.md) | 111–125: delivery closed at user request; formal performance acceptance partial |
+| 10 | [requirements](iteration-10-v052-alignment-perf-quality/requirements.md) | [design](iteration-10-v052-alignment-perf-quality/design.md) | [acceptance](iteration-10-v052-alignment-perf-quality/acceptance.md) | 126–139: `fincore v0.5.2` (`3a47321`) alignment, cross-domain $O(N)$ / SoA / zero-alloc acceleration & C++23 quality governance; NOT_RUN |
 
 ## Verified planning snapshot
 
