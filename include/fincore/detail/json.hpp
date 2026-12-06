@@ -17,8 +17,9 @@
 
 namespace fincore::detail {
 
-inline void append_python_float(std::string& result, const double value,
-                               const std::string_view context) {
+template <typename Sink>
+inline void append_python_float(Sink& result, const double value,
+                                const std::string_view context) {
     if (!std::isfinite(value)) {
         throw input_error{std::string(context) +
                           " must not contain non-finite numeric values"};
@@ -62,8 +63,8 @@ inline void append_python_float(std::string& result, const double value,
     if (position < length) {
         int sign = 1;
         ++position;
-        if (position < length && (text[position] == '+' ||
-                                  text[position] == '-')) {
+        if (position < length &&
+            (text[position] == '+' || text[position] == '-')) {
             sign = text[position] == '-' ? -1 : 1;
             ++position;
         }
@@ -123,8 +124,9 @@ inline void append_python_float(std::string& result, const double value,
 }
 
 inline std::string python_float(const double value,
-                         const std::string_view context) {
+                                const std::string_view context) {
     std::string result;
+    result.reserve(24U);
     append_python_float(result, value, context);
     return result;
 }
@@ -190,17 +192,20 @@ inline std::string format_timestamp(const timestamp value) {
     return result;
 }
 
-inline void append_unicode_escape(std::string& output, std::uint32_t code_point) {
+template <typename Sink>
+inline void append_unicode_escape(Sink& output, std::uint32_t code_point) {
     if (code_point > 0x10FFFFU) {
         throw input_error{"report text must be valid UTF-8"};
     }
     static constexpr char hex[] = "0123456789abcdef";
     const auto append_unit = [&output](const std::uint16_t unit) {
-        output += "\\u";
-        output.push_back(hex[(unit >> 12U) & 0xFU]);
-        output.push_back(hex[(unit >> 8U) & 0xFU]);
-        output.push_back(hex[(unit >> 4U) & 0xFU]);
-        output.push_back(hex[unit & 0xFU]);
+        char buf[6] = {'\\',
+                       'u',
+                       hex[(unit >> 12U) & 0xFU],
+                       hex[(unit >> 8U) & 0xFU],
+                       hex[(unit >> 4U) & 0xFU],
+                       hex[unit & 0xFU]};
+        output.append(buf, 6U);
     };
     if (code_point <= 0xFFFFU) {
         append_unit(static_cast<std::uint16_t>(code_point));
@@ -211,11 +216,20 @@ inline void append_unicode_escape(std::string& output, std::uint32_t code_point)
     append_unit(static_cast<std::uint16_t>(0xDC00U + (adjusted & 0x3FFU)));
 }
 
-inline void append_json_string(std::string& output, const std::string_view text) {
+template <typename Sink>
+inline void append_json_string(Sink& output, const std::string_view text) {
     output.push_back('"');
+    std::size_t run_start = 0U;
     for (std::size_t position = 0U; position < text.size();) {
-        const auto character =
-            static_cast<unsigned char>(text[position]);
+        const auto character = static_cast<unsigned char>(text[position]);
+        if (character >= 0x20U && character < 0x80U && character != '"' &&
+            character != '\\') {
+            ++position;
+            continue;
+        }
+        if (position > run_start) {
+            output.append(text.data() + run_start, position - run_start);
+        }
         if (character < 0x80U) {
             switch (character) {
                 case '"':
@@ -240,14 +254,11 @@ inline void append_json_string(std::string& output, const std::string_view text)
                     output += "\\t";
                     break;
                 default:
-                    if (character < 0x20U) {
-                        append_unicode_escape(output, character);
-                    } else {
-                        output.push_back(static_cast<char>(character));
-                    }
+                    append_unicode_escape(output, character);
                     break;
             }
             ++position;
+            run_start = position;
             continue;
         }
 
@@ -278,13 +289,20 @@ inline void append_json_string(std::string& output, const std::string_view text)
         }
         append_unicode_escape(output, code_point);
         position += length;
+        run_start = position;
+    }
+    if (text.size() > run_start) {
+        output.append(text.data() + run_start, text.size() - run_start);
     }
     output.push_back('"');
 }
 
-class json_writer {
+template <typename Sink>
+class basic_json_writer {
   public:
-    explicit json_writer(std::string& output) : output_(output) {}
+    explicit basic_json_writer(Sink& output) : output_(output) {
+        levels_.reserve(16U);
+    }
 
     void begin_object() {
         value_prefix();
@@ -330,12 +348,14 @@ class json_writer {
 
     void value_number(const double value, const std::string_view context) {
         value_prefix();
-        output_ += python_float(value, context);
+        append_python_float(output_, value, context);
     }
 
     void value_integer(const std::int64_t value) {
         value_prefix();
-        output_ += std::to_string(value);
+        char buf[32];
+        const auto conv = std::to_chars(buf, buf + sizeof(buf), value);
+        output_.append(buf, static_cast<std::size_t>(conv.ptr - buf));
     }
 
     void value_boolean(const bool value) {
@@ -383,9 +403,11 @@ class json_writer {
         output_.append(depth * 2U, ' ');
     }
 
-    std::string& output_;
+    Sink& output_;
     std::vector<level> levels_;
     bool after_key_ = false;
 };
+
+using json_writer = basic_json_writer<std::string>;
 
 }  // namespace fincore::detail

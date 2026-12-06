@@ -4,11 +4,9 @@
 #include <fincore/error.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
-#include <cstdio>
-#include <iomanip>
 #include <limits>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -23,11 +21,18 @@ std::string_view echarts_asset() noexcept;
 
 namespace {
 
-std::string escape_html(const std::string_view text) {
-  std::string output;
-  output.reserve(text.size());
-  for (const char character : text) {
-    switch (character) {
+void append_escaped_html(std::string &output, const std::string_view text) {
+  std::size_t pos = 0U;
+  while (pos < text.size()) {
+    const std::size_t special = text.find_first_of("&<>\"'", pos);
+    if (special == std::string_view::npos) {
+      output.append(text.data() + pos, text.size() - pos);
+      return;
+    }
+    if (special > pos) {
+      output.append(text.data() + pos, special - pos);
+    }
+    switch (text[special]) {
     case '&':
       output += "&amp;";
       break;
@@ -44,10 +49,17 @@ std::string escape_html(const std::string_view text) {
       output += "&#39;";
       break;
     default:
-      output.push_back(character);
+      output.push_back(text[special]);
       break;
     }
+    pos = special + 1U;
   }
+}
+
+std::string escape_html(const std::string_view text) {
+  std::string output;
+  output.reserve(text.size());
+  append_escaped_html(output, text);
   return output;
 }
 
@@ -406,136 +418,173 @@ text_pair localized_text(const std::string_view value, const bool factor,
 
   return result;
 }
-std::string localized_content(const text_pair &text,
+
+void append_localized_content(std::string &out, const text_pair &text,
                               const std::string &language) {
   if (text.english == text.chinese) {
-    return escape_html(text.english);
+    append_escaped_html(out, text.english);
+    return;
   }
-  return "<span data-en=\"" + escape_html(text.english) + "\" data-zh=\"" +
-         escape_html(text.chinese) + "\">" +
-         escape_html(language == "zh" ? text.chinese : text.english) +
-         "</span>";
+  out += "<span data-en=\"";
+  append_escaped_html(out, text.english);
+  out += "\" data-zh=\"";
+  append_escaped_html(out, text.chinese);
+  out += "\">";
+  append_escaped_html(out, language == "zh" ? text.chinese : text.english);
+  out += "</span>";
+}
+
+std::string localized_content(const text_pair &text,
+                              const std::string &language) {
+  std::string out;
+  append_localized_content(out, text, language);
+  return out;
+}
+
+void append_fixed(std::string &out, const double value, const int precision) {
+  char buf[64];
+  const auto res = std::to_chars(buf, buf + sizeof(buf), value,
+                                 std::chars_format::fixed, precision);
+  out.append(buf, static_cast<std::size_t>(res.ptr - buf));
 }
 
 std::string format_fixed(const double value, const int precision) {
-  std::ostringstream formatted;
-  formatted << std::fixed << std::setprecision(precision) << value;
-  return formatted.str();
+  std::string out;
+  append_fixed(out, value, precision);
+  return out;
 }
 
-std::string format_significant(const double value, const int precision) {
-  std::ostringstream formatted;
-  formatted << std::setprecision(precision) << value;
-  return formatted.str();
+void append_significant(std::string &out, const double value,
+                        const int precision) {
+  char buf[64];
+  const auto res = std::to_chars(buf, buf + sizeof(buf), value,
+                                 std::chars_format::general, precision);
+  out.append(buf, static_cast<std::size_t>(res.ptr - buf));
 }
 
-std::string format_count(const double value) {
-  std::string digits = format_fixed(value, 0);
-  const std::size_t first_digit =
-      !digits.empty() && digits.front() == '-' ? 1U : 0U;
-  for (std::size_t index = digits.size(); index > first_digit + 3U;
-       index -= 3U) {
-    digits.insert(index - 3U, 1U, ',');
+void append_count(std::string &out, const double value) {
+  char buf[64];
+  const auto res =
+      std::to_chars(buf, buf + sizeof(buf), value, std::chars_format::fixed, 0);
+  const std::size_t len = static_cast<std::size_t>(res.ptr - buf);
+  const std::size_t first_digit = (len > 0U && buf[0] == '-') ? 1U : 0U;
+  if (first_digit > 0U) {
+    out.push_back('-');
   }
-  return digits;
+  const std::size_t digits = len - first_digit;
+  for (std::size_t i = 0U; i < digits; ++i) {
+    if (i > 0U && ((digits - i) % 3U == 0U)) {
+      out.push_back(',');
+    }
+    out.push_back(buf[first_digit + i]);
+  }
 }
 
-std::string metric_value(const report_metric &metric, const bool factor) {
+void append_metric_value(std::string &out, const report_metric &metric,
+                         const bool factor) {
   if (metric.number.has_value()) {
     if (!std::isfinite(*metric.number)) {
-      return detail::python_float(*metric.number, "report metric");
+      detail::append_python_float(out, *metric.number, "report metric");
+      return;
     }
     if (factor && (metric.unit == "count" || metric.unit == "rows")) {
-      return format_count(*metric.number);
+      append_count(out, *metric.number);
+      return;
     }
     if (factor && metric.key == "coverage_ratio") {
-      return format_fixed(*metric.number * 100.0, 1) + "%";
-    }
-    if (factor && metric.unit == "correlation") {
-      return format_fixed(*metric.number, 4);
+      append_fixed(out, *metric.number * 100.0, 1);
+      out.push_back('%');
+      return;
     }
     if (factor) {
-      return format_fixed(*metric.number, 4);
+      append_fixed(out, *metric.number, 4);
+      return;
     }
-    return detail::python_float(*metric.number, "report metric");
+    detail::append_python_float(out, *metric.number, "report metric");
+    return;
   }
   if (metric.boolean.has_value()) {
-    return *metric.boolean ? "true" : "false";
+    out += *metric.boolean ? "true" : "false";
+    return;
   }
   if (metric.text.has_value()) {
-    return escape_html(*metric.text);
+    append_escaped_html(out, *metric.text);
+    return;
   }
-  return "&mdash;";
+  out += "&mdash;";
 }
 
 void write_cell(std::string &output, const report_cell &cell,
                 const std::string &language, const bool factor,
-                const std::string_view table_key,
+                const bool is_standard_table, const std::string_view table_key,
                 const std::string_view column) {
   switch (cell.type) {
   case report_cell::kind::missing:
     output += "<td class=\"missing\">&mdash;</td>";
     break;
   case report_cell::kind::number:
-    if (factor && standard_table_key(table_key) && column != "date" &&
-        column != "period") {
+    output += "<td class=\"numeric\">";
+    if (factor && is_standard_table && column != "date" && column != "period") {
       if (!std::isfinite(cell.number)) {
-        output += "<td class=\"numeric\">" +
-                  detail::python_float(cell.number, "report cell") + "</td>";
+        detail::append_python_float(output, cell.number, "report cell");
       } else if (column == "count" || ends_with(column, "_count")) {
-        output +=
-            "<td class=\"numeric\">" + format_count(cell.number) + "</td>";
+        append_count(output, cell.number);
       } else {
-        output += "<td class=\"numeric\">" +
-                  format_significant(cell.number, 6) + "</td>";
+        append_significant(output, cell.number, 6);
       }
     } else {
-      output += "<td class=\"numeric\">" +
-                detail::python_float(cell.number, "report cell") + "</td>";
+      detail::append_python_float(output, cell.number, "report cell");
     }
+    output += "</td>";
     break;
   case report_cell::kind::text:
-    output += "<td>" +
-              localized_content(
-                  localized_text(cell.text, factor, text_kind::row, table_key),
-                  language) +
-              "</td>";
+    output += "<td>";
+    if (!factor || !is_standard_table) {
+      append_escaped_html(output, cell.text);
+    } else {
+      append_localized_content(
+          output, localized_text(cell.text, factor, text_kind::row, table_key),
+          language);
+    }
+    output += "</td>";
     break;
   case report_cell::kind::boolean:
-    output += std::string{"<td>"} + (cell.boolean ? "true" : "false") + "</td>";
+    output += cell.boolean ? "<td>true</td>" : "<td>false</td>";
     break;
   }
 }
 
 void write_metric(std::string &output, const report_metric &metric,
                   const std::string &language, const bool factor) {
-  output +=
-      "<article class=\"kpi\"><span class=\"kpi-label\">" +
-      localized_content(localized_text(metric.label, factor, text_kind::label,
-                                       "metric:" + metric.key),
-                        language) +
-      "</span><span class=\"kpi-value\">" +
-      metric_value(metric, factor && standard_metric_key(metric.key)) +
-      "</span>";
+  const std::string ctx = "metric:" + metric.key;
+  output += "<article class=\"kpi\"><span class=\"kpi-label\">";
+  append_localized_content(
+      output, localized_text(metric.label, factor, text_kind::label, ctx),
+      language);
+  output += "</span><span class=\"kpi-value\">";
+  append_metric_value(output, metric, factor && standard_metric_key(metric.key));
+  output += "</span>";
   if (!metric.unit.empty() && metric.key != "coverage_ratio") {
-    output +=
-        "<span class=\"kpi-unit\">" +
-        localized_content(localized_text(metric.unit, factor, text_kind::unit,
-                                         "metric:" + metric.key),
-                          language) +
-        "</span>";
+    output += "<span class=\"kpi-unit\">";
+    append_localized_content(
+        output, localized_text(metric.unit, factor, text_kind::unit, ctx),
+        language);
+    output += "</span>";
   }
   output += "</article>\n";
 }
 
-std::string svg_series(const report_series &series, const labels &text,
-                       const std::string &language, const bool factor) {
+void append_svg_series(std::string &output, const report_series &series,
+                       const labels &text, const std::string &language,
+                       const bool factor) {
   if (series.x.size() != series.y.size()) {
     throw input_error{"report series x and y must have equal lengths"};
   }
   if (series.x.size() < 2U) {
-    return "<p class=\"no-data\">" + localized_content(text.no_data, language) +
-           "</p>";
+    output += "<p class=\"no-data\">";
+    append_localized_content(output, text.no_data, language);
+    output += "</p>";
+    return;
   }
   double minimum_x = std::numeric_limits<double>::infinity();
   double maximum_x = -std::numeric_limits<double>::infinity();
@@ -561,58 +610,71 @@ std::string svg_series(const report_series &series, const labels &text,
   constexpr double width = 640.0;
   constexpr double height = 240.0;
   constexpr double padding = 32.0;
-  std::string points;
-  char buffer[64];
-  for (std::size_t index = 0; index < series.x.size(); ++index) {
-    const double x = padding + (series.x[index] - minimum_x) /
-                                   (maximum_x - minimum_x) *
-                                   (width - 2.0 * padding);
-    const double y = height - padding -
-                     (series.y[index] - minimum_y) / (maximum_y - minimum_y) *
-                         (height - 2.0 * padding);
-    std::snprintf(buffer, sizeof(buffer), "%.2f,%.2f", x, y);
-    if (index != 0U) {
-      points.push_back(' ');
-    }
-    points += buffer;
-  }
+  const double inv_dx = (width - 2.0 * padding) / (maximum_x - minimum_x);
+  const double inv_dy = (height - 2.0 * padding) / (maximum_y - minimum_y);
+
   const auto title =
       localized_text(series.title, factor, text_kind::series_title, series.key);
   const auto x_label =
       localized_text(series.x_label, factor, text_kind::axis, series.key);
   const auto y_label =
       localized_text(series.y_label, factor, text_kind::axis, series.key);
-  std::string output =
-      "<article class=\"card chart-card\"><h3>" +
-      localized_content(title, language) +
+
+  output += "<article class=\"card chart-card\"><h3>";
+  append_localized_content(output, title, language);
+  output +=
       "</h3><svg role=\"img\" viewBox=\"0 0 640 240\" width=\"640\" "
       "height=\"240\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"0\" "
       "y=\"0\" width=\"640\" height=\"240\" fill=\"#ffffff\"/>"
       "<polyline fill=\"none\" stroke=\"#0e7490\" stroke-width=\"2\" "
-      "points=\"" +
-      points +
+      "points=\"";
+
+  char buf[64];
+  for (std::size_t index = 0; index < series.x.size(); ++index) {
+    if (index != 0U) {
+      output.push_back(' ');
+    }
+    const double x = padding + (series.x[index] - minimum_x) * inv_dx;
+    const double y = height - padding - (series.y[index] - minimum_y) * inv_dy;
+    const auto rx =
+        std::to_chars(buf, buf + sizeof(buf), x, std::chars_format::fixed, 2);
+    output.append(buf, static_cast<std::size_t>(rx.ptr - buf));
+    output.push_back(',');
+    const auto ry =
+        std::to_chars(buf, buf + sizeof(buf), y, std::chars_format::fixed, 2);
+    output.append(buf, static_cast<std::size_t>(ry.ptr - buf));
+  }
+
+  output +=
       "\"/><text x=\"320\" y=\"232\" text-anchor=\"middle\" "
-      "font-size=\"12\" fill=\"#475569\" data-en=\"" +
-      escape_html(x_label.english) + "\" data-zh=\"" +
-      escape_html(x_label.chinese) + "\">" +
-      escape_html(language == "zh" ? x_label.chinese : x_label.english) +
+      "font-size=\"12\" fill=\"#475569\" data-en=\"";
+  append_escaped_html(output, x_label.english);
+  output += "\" data-zh=\"";
+  append_escaped_html(output, x_label.chinese);
+  output += "\">";
+  append_escaped_html(output,
+                      language == "zh" ? x_label.chinese : x_label.english);
+  output +=
       "</text><text x=\"12\" y=\"120\" text-anchor=\"middle\" "
       "font-size=\"12\" fill=\"#475569\" transform=\"rotate(-90 12 "
-      "120)\" data-en=\"" +
-      escape_html(y_label.english) + "\" data-zh=\"" +
-      escape_html(y_label.chinese) + "\">" +
-      escape_html(language == "zh" ? y_label.chinese : y_label.english) +
-      "</text></svg>";
+      "120)\" data-en=\"";
+  append_escaped_html(output, y_label.english);
+  output += "\" data-zh=\"";
+  append_escaped_html(output, y_label.chinese);
+  output += "\">";
+  append_escaped_html(output,
+                      language == "zh" ? y_label.chinese : y_label.english);
+  output += "</text></svg>";
   if (!series.unit.empty()) {
-    output +=
-        "<p class=\"unit\">" +
-        localized_content(localized_text(series.unit, factor, text_kind::unit,
-                                         "series:" + series.key),
-                          language) +
-        "</p>";
+    output += "<p class=\"unit\">";
+    append_localized_content(
+        output,
+        localized_text(series.unit, factor, text_kind::unit,
+                       "series:" + series.key),
+        language);
+    output += "</p>";
   }
   output += "</article>\n";
-  return output;
 }
 
 std::string script_safe_json_string(const std::string_view value) {
@@ -699,6 +761,7 @@ std::string echarts_series(const report_series &series,
   }
 
   std::string points;
+  points.reserve(series.x.size() * 36U);
   for (std::size_t index = 0U; index < series.x.size(); ++index) {
     if (!std::isfinite(series.x[index]) || !std::isfinite(series.y[index])) {
       throw input_error{"report series values must be finite"};
@@ -706,9 +769,11 @@ std::string echarts_series(const report_series &series,
     if (index != 0U) {
       points.push_back(',');
     }
-    points += "[" + detail::python_float(series.x[index], "report series") +
-              "," + detail::python_float(series.y[index], "report series") +
-              "]";
+    points.push_back('[');
+    detail::append_python_float(points, series.x[index], "report series");
+    points.push_back(',');
+    detail::append_python_float(points, series.y[index], "report series");
+    points.push_back(']');
   }
 
   const std::string chart_id = "fincore-chart-" + std::to_string(chart_index);
@@ -742,14 +807,15 @@ std::string echarts_series(const report_series &series,
   const std::string timestamp_axis_range =
       timestamp_axis ? ",scale:true,min:\"dataMin\",max:\"dataMax\""
                      : std::string{};
-  std::string output =
-      "<article class=\"card chart-card\"><h3>" +
-      localized_content(title, language) +
-      "</h3><div class=\"echarts-chart\" id=\"" + chart_id +
-      "\" role=\"img\" aria-label=\"" +
-      escape_html(language == "zh" ? title.chinese : title.english) +
-      "\" data-chart-label-en=\"" + escape_html(title.english) +
-      "\" data-chart-label-zh=\"" + escape_html(title.chinese) + "\"></div>";
+  std::string output;
+  output.reserve(points.size() * 2U + 1024U);
+  output += "<article class=\"card chart-card\"><h3>" +
+            localized_content(title, language) +
+            "</h3><div class=\"echarts-chart\" id=\"" + chart_id +
+            "\" role=\"img\" aria-label=\"" +
+            escape_html(language == "zh" ? title.chinese : title.english) +
+            "\" data-chart-label-en=\"" + escape_html(title.english) +
+            "\" data-chart-label-zh=\"" + escape_html(title.chinese) + "\"></div>";
   if (!series.unit.empty()) {
     output +=
         "<p class=\"unit\">" +
@@ -891,24 +957,26 @@ footer { margin-top:30px; padding-top:18px; border-top:1px solid var(--line);
 
 std::string section_id(const std::string &key) {
   std::string id = "section-";
-  id += escape_html(key);
+  append_escaped_html(id, key);
   return id;
 }
 
 void write_table(std::string &output, const report_table &table,
                  const std::string &language, const bool factor) {
-  output +=
-      "<article class=\"card table-card\"><h3>" +
-      localized_content(localized_text(table.title, factor, text_kind::label,
-                                       "table:" + table.key),
-                        language) +
-      "</h3><div class=\"table-wrap\"><table class=\"data-table\"><thead><tr>";
+  const bool is_standard = standard_table_key(table.key);
+  output += "<article class=\"card table-card\"><h3>";
+  append_localized_content(
+      output,
+      localized_text(table.title, factor, text_kind::label,
+                     "table:" + table.key),
+      language);
+  output += "</h3><div class=\"table-wrap\"><table class=\"data-table\"><thead><tr>";
   for (const auto &column : table.columns) {
-    output += "<th>" +
-              localized_content(
-                  localized_text(column, factor, text_kind::column, table.key),
-                  language) +
-              "</th>";
+    output += "<th>";
+    append_localized_content(
+        output, localized_text(column, factor, text_kind::column, table.key),
+        language);
+    output += "</th>";
   }
   output += "</tr></thead><tbody>\n";
   for (const auto &row : table.rows) {
@@ -918,8 +986,8 @@ void write_table(std::string &output, const report_table &table,
     output += "<tr>";
     for (std::size_t column_index = 0U; column_index < row.size();
          ++column_index) {
-      write_cell(output, row[column_index], language, factor, table.key,
-                 table.columns[column_index]);
+      write_cell(output, row[column_index], language, factor, is_standard,
+                 table.key, table.columns[column_index]);
     }
     output += "</tr>\n";
   }
@@ -929,17 +997,17 @@ void write_table(std::string &output, const report_table &table,
 void write_metadata_chip(std::string &output, const std::string_view key,
                          const std::string_view value,
                          const std::string &language, const bool factor) {
-  output +=
-      "<span class=\"chip\"><b>" +
-      localized_content(localized_text(key, factor, text_kind::metadata_key),
-                        language) +
-      "</b><span>" +
-      localized_content(localized_text(value, factor,
-                                       key == "Domain"
-                                           ? text_kind::domain
-                                           : text_kind::metadata_key),
-                        language) +
-      "</span></span>";
+  output += "<span class=\"chip\"><b>";
+  append_localized_content(
+      output, localized_text(key, factor, text_kind::metadata_key), language);
+  output += "</b><span>";
+  append_localized_content(
+      output,
+      localized_text(value, factor,
+                     key == "Domain" ? text_kind::domain
+                                     : text_kind::metadata_key),
+      language);
+  output += "</span></span>";
 }
 
 } // namespace
@@ -961,7 +1029,22 @@ std::string render_html(const report_document &document,
   const auto title = localized_text(document.title, factor, text_kind::title);
   const auto domain =
       localized_text(document.domain, factor, text_kind::domain);
+
+  std::size_t approx_bytes = 16384U;
+  if (options.chart_backend == report_chart_backend::echarts) {
+    approx_bytes += detail::echarts_asset().size();
+  }
+  for (const auto &sec : document.sections) {
+    for (const auto &tbl : sec.tables) {
+      approx_bytes += tbl.rows.size() * (tbl.columns.size() * 28U + 16U);
+    }
+    for (const auto &ser : sec.series) {
+      approx_bytes += ser.x.size() * 24U + 512U;
+    }
+  }
   std::string output;
+  output.reserve(approx_bytes);
+
   output += "<!doctype html>\n<html lang=\"" + escape_html(options.language) +
             "\">\n<head>\n";
   output += "<meta charset=\"utf-8\">\n<meta name=\"viewport\" "
@@ -1044,7 +1127,7 @@ std::string render_html(const report_document &document,
           output += echarts_series(series, chart_index, text, options.language,
                                    factor);
         } else {
-          output += svg_series(series, text, options.language, factor);
+          append_svg_series(output, series, text, options.language, factor);
         }
         ++chart_index;
       }

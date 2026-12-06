@@ -4,7 +4,10 @@
 #include <fincore/detail/json.hpp>
 #include <fincore/error.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
+#include <cstring>
 #include <set>
 #include <span>
 #include <string>
@@ -13,7 +16,73 @@
 namespace fincore {
 namespace {
 
-void write_cell(detail::json_writer& writer, const report_cell& cell) {
+class streaming_sha256_sink {
+  public:
+    void push_back(const char c) {
+        if (pos_ == buf_.size()) {
+            flush();
+        }
+        buf_[pos_++] = c;
+    }
+
+    void append(const char* data, const std::size_t len) {
+        if (len == 0U) {
+            return;
+        }
+        if (len <= buf_.size() - pos_) {
+            std::memcpy(buf_.data() + pos_, data, len);
+            pos_ += len;
+            return;
+        }
+        flush();
+        if (len >= buf_.size()) {
+            hasher_.update(std::span<const std::uint8_t>{
+                reinterpret_cast<const std::uint8_t*>(data), len});
+            return;
+        }
+        std::memcpy(buf_.data(), data, len);
+        pos_ = len;
+    }
+
+    void append(std::size_t count, const char ch) {
+        while (count > 0U) {
+            if (pos_ == buf_.size()) {
+                flush();
+            }
+            const std::size_t chunk = std::min(count, buf_.size() - pos_);
+            std::memset(buf_.data() + pos_, static_cast<unsigned char>(ch),
+                        chunk);
+            pos_ += chunk;
+            count -= chunk;
+        }
+    }
+
+    streaming_sha256_sink& operator+=(const std::string_view sv) {
+        append(sv.data(), sv.size());
+        return *this;
+    }
+
+    [[nodiscard]] std::string finish_hex() {
+        flush();
+        return hasher_.finish_hex();
+    }
+
+  private:
+    void flush() {
+        if (pos_ > 0U) {
+            hasher_.update(std::span<const std::uint8_t>{
+                reinterpret_cast<const std::uint8_t*>(buf_.data()), pos_});
+            pos_ = 0U;
+        }
+    }
+
+    detail::sha256_hasher hasher_;
+    std::array<char, 65536> buf_{};
+    std::size_t pos_ = 0U;
+};
+
+template <typename Writer>
+void write_cell(Writer& writer, const report_cell& cell) {
     switch (cell.type) {
         case report_cell::kind::missing:
             writer.value_null();
@@ -30,8 +99,8 @@ void write_cell(detail::json_writer& writer, const report_cell& cell) {
     }
 }
 
-void write_metric(detail::json_writer& writer,
-                  const report_metric& metric) {
+template <typename Writer>
+void write_metric(Writer& writer, const report_metric& metric) {
     writer.begin_object();
     writer.key("key");
     writer.value_string(metric.key);
@@ -75,7 +144,8 @@ void write_metric(detail::json_writer& writer,
     writer.end_object();
 }
 
-void write_table(detail::json_writer& writer, const report_table& table) {
+template <typename Writer>
+void write_table(Writer& writer, const report_table& table) {
     writer.begin_object();
     writer.key("columns");
     writer.begin_array();
@@ -104,8 +174,8 @@ void write_table(detail::json_writer& writer, const report_table& table) {
     writer.end_object();
 }
 
-void write_series(detail::json_writer& writer,
-                  const report_series& series) {
+template <typename Writer>
+void write_series(Writer& writer, const report_series& series) {
     if (series.x.size() != series.y.size()) {
         throw input_error{
             "report series x and y must have equal lengths"};
@@ -136,7 +206,8 @@ void write_series(detail::json_writer& writer,
     writer.end_object();
 }
 
-void write_string_map(detail::json_writer& writer,
+template <typename Writer>
+void write_string_map(Writer& writer,
                       const std::map<std::string, std::string>& values) {
     writer.begin_object();
     for (const auto& [key, value] : values) {
@@ -204,8 +275,8 @@ void validate_document(const report_document& document) {
     }
 }
 
-void write_section(detail::json_writer& writer,
-                   const report_section& section) {
+template <typename Writer>
+void write_section(Writer& writer, const report_section& section) {
     writer.begin_object();
     writer.key("key");
     writer.value_string(section.key);
@@ -242,8 +313,8 @@ void write_section(detail::json_writer& writer,
     writer.end_object();
 }
 
-void write_document(detail::json_writer& writer,
-                    const report_document& document,
+template <typename Writer>
+void write_document(Writer& writer, const report_document& document,
                     const bool hash_asset_contents) {
     writer.begin_object();
     writer.key("domain");
@@ -276,6 +347,7 @@ void write_document(detail::json_writer& writer,
 std::string report_section::semantic_payload() const {
     validate_section_metadata(*this);
     std::string output;
+    output.reserve(4096U);
     detail::json_writer writer(output);
     write_section(writer, *this);
     output.push_back('\n');
@@ -306,6 +378,7 @@ report_section& report_document::section(const std::string_view key) {
 std::string report_document::to_json() const {
     validate_document(*this);
     std::string output;
+    output.reserve(16384U);
     detail::json_writer writer(output);
     write_document(writer, *this, false);
     output.push_back('\n');
@@ -315,6 +388,7 @@ std::string report_document::to_json() const {
 std::string report_document::semantic_payload() const {
     validate_document(*this);
     std::string output;
+    output.reserve(16384U);
     detail::json_writer writer(output);
     write_document(writer, *this, true);
     output.push_back('\n');
@@ -322,10 +396,15 @@ std::string report_document::semantic_payload() const {
 }
 
 std::string report_document::semantic_digest() const {
-    std::string framed{"fincore.report_document.semantic_digest:v1"};
-    framed.push_back('\0');
-    framed += semantic_payload();
-    return sha256_text(framed);
+    validate_document(*this);
+    streaming_sha256_sink sink;
+    static constexpr char prefix[] =
+        "fincore.report_document.semantic_digest:v1";
+    sink.append(prefix, sizeof(prefix));
+    detail::basic_json_writer<streaming_sha256_sink> writer(sink);
+    write_document(writer, *this, true);
+    sink.push_back('\n');
+    return sink.finish_hex();
 }
 
 }  // namespace fincore
