@@ -4,6 +4,10 @@
 #include <array>
 #include <cstring>
 
+#if defined(__ARM_FEATURE_SHA2)
+#include <arm_neon.h>
+#endif
+
 namespace fincore::detail {
 namespace {
 
@@ -22,9 +26,11 @@ constexpr std::array<std::uint32_t, 64> constants{
     0x682e6ff3U, 0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
     0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U};
 
+#if !defined(__ARM_FEATURE_SHA2)
 std::uint32_t rotate_right(const std::uint32_t value, const int bits) {
     return (value >> bits) | (value << (32 - bits));
 }
+#endif
 
 }  // namespace
 
@@ -33,6 +39,115 @@ sha256_hasher::sha256_hasher()
              0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U} {}
 
 void sha256_hasher::process_block(const std::uint8_t* block) {
+#if defined(__ARM_FEATURE_SHA2)
+    uint32x4_t state0 = vld1q_u32(state_.data());
+    uint32x4_t state1 = vld1q_u32(state_.data() + 4U);
+    const uint32x4_t abcd_orig = state0;
+    const uint32x4_t efgh_orig = state1;
+
+    uint32x4_t msg0 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(block + 0U)));
+    uint32x4_t msg1 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(block + 16U)));
+    uint32x4_t msg2 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(block + 32U)));
+    uint32x4_t msg3 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(block + 48U)));
+
+    uint32x4_t wk;
+    uint32x4_t tmp;
+
+    wk = vaddq_u32(msg0, vld1q_u32(constants.data() + 0U));
+    msg0 = vsha256su1q_u32(vsha256su0q_u32(msg0, msg1), msg2, msg3);
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    wk = vaddq_u32(msg1, vld1q_u32(constants.data() + 4U));
+    msg1 = vsha256su1q_u32(vsha256su0q_u32(msg1, msg2), msg3, msg0);
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    wk = vaddq_u32(msg2, vld1q_u32(constants.data() + 8U));
+    msg2 = vsha256su1q_u32(vsha256su0q_u32(msg2, msg3), msg0, msg1);
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    wk = vaddq_u32(msg3, vld1q_u32(constants.data() + 12U));
+    msg3 = vsha256su1q_u32(vsha256su0q_u32(msg3, msg0), msg1, msg2);
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    wk = vaddq_u32(msg0, vld1q_u32(constants.data() + 16U));
+    msg0 = vsha256su1q_u32(vsha256su0q_u32(msg0, msg1), msg2, msg3);
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    wk = vaddq_u32(msg1, vld1q_u32(constants.data() + 20U));
+    msg1 = vsha256su1q_u32(vsha256su0q_u32(msg1, msg2), msg3, msg0);
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    wk = vaddq_u32(msg2, vld1q_u32(constants.data() + 24U));
+    msg2 = vsha256su1q_u32(vsha256su0q_u32(msg2, msg3), msg0, msg1);
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    wk = vaddq_u32(msg3, vld1q_u32(constants.data() + 28U));
+    msg3 = vsha256su1q_u32(vsha256su0q_u32(msg3, msg0), msg1, msg2);
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    wk = vaddq_u32(msg0, vld1q_u32(constants.data() + 32U));
+    msg0 = vsha256su1q_u32(vsha256su0q_u32(msg0, msg1), msg2, msg3);
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    wk = vaddq_u32(msg1, vld1q_u32(constants.data() + 36U));
+    msg1 = vsha256su1q_u32(vsha256su0q_u32(msg1, msg2), msg3, msg0);
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    wk = vaddq_u32(msg2, vld1q_u32(constants.data() + 40U));
+    msg2 = vsha256su1q_u32(vsha256su0q_u32(msg2, msg3), msg0, msg1);
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    wk = vaddq_u32(msg3, vld1q_u32(constants.data() + 44U));
+    msg3 = vsha256su1q_u32(vsha256su0q_u32(msg3, msg0), msg1, msg2);
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    wk = vaddq_u32(msg0, vld1q_u32(constants.data() + 48U));
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    wk = vaddq_u32(msg1, vld1q_u32(constants.data() + 52U));
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    wk = vaddq_u32(msg2, vld1q_u32(constants.data() + 56U));
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    wk = vaddq_u32(msg3, vld1q_u32(constants.data() + 60U));
+    tmp = state0;
+    state0 = vsha256hq_u32(state0, state1, wk);
+    state1 = vsha256h2q_u32(state1, tmp, wk);
+
+    vst1q_u32(state_.data(), vaddq_u32(state0, abcd_orig));
+    vst1q_u32(state_.data() + 4U, vaddq_u32(state1, efgh_orig));
+#else
     std::array<std::uint32_t, 64> schedule{};
     for (std::size_t word = 0; word < 16U; ++word) {
         schedule[word] =
@@ -81,6 +196,7 @@ void sha256_hasher::process_block(const std::uint8_t* block) {
     state_[5] += f;
     state_[6] += g;
     state_[7] += h;
+#endif
 }
 
 void sha256_hasher::update(const std::span<const std::uint8_t> data) {

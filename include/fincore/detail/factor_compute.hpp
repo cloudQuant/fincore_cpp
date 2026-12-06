@@ -26,6 +26,7 @@ factor_compute_diagnostics get_factor_compute_diagnostics() noexcept;
 void set_factor_compute_diagnostics(
     const factor_compute_diagnostics& diagnostics) noexcept;
 
+void note_weight_kernel_call() noexcept;
 void note_quantile_view_build() noexcept;
 void note_panel_preprocessing() noexcept;
 void note_position_build() noexcept;
@@ -82,6 +83,10 @@ std::vector<factor_alpha_beta_row> factor_alpha_beta_from_returns(
 factor_series_result factor_cumulative_returns_from_table(
     const factor_return_table& returns, std::string_view period_label);
 
+std::vector<factor_weight_row> factor_positions_from_weights(
+    const prepared_factor_data& factor_data, std::string_view period_label,
+    std::span<const factor_weight_row> weights);
+
 factor_portfolio_inputs build_factor_portfolio_inputs_from_tables(
     const prepared_factor_data& filtered_factor_data,
     const prepared_factor_data& benchmark_source_data,
@@ -94,5 +99,11 @@ factor_portfolio_inputs build_factor_portfolio_inputs_from_outputs(
     const prepared_factor_data& benchmark_source_data,
     std::string_view period_label, const factor_return_table& returns,
     std::span<const factor_weight_row> positions);
+
+/// Compute quantile turnover series for all (lag, quantile) pairs in one pass
+/// over the prepared factor data, ordered as [lag_idx * quantiles.size() + q_idx].
+std::vector<factor_series_result> quantile_turnover_all_lags(
+    const prepared_factor_data& factor_data, const std::vector<int>& quantiles,
+    const std::vector<int>& lags);
 
 }  // namespace fincore::detail

@@ -99,29 +99,38 @@ void preprocess(factor_series& factors, const std::string& method) {
             "preprocess must be cross_section_rank, cross_section_zscore or "
             "none"};
     }
-    std::map<timestamp, std::vector<std::size_t>> by_date;
+    std::unordered_map<timestamp, std::size_t> date_ids;
+    date_ids.reserve(512U);
+    std::vector<std::vector<std::size_t>> buckets;
     for (std::size_t row = 0; row < factors.dates.size(); ++row) {
-        if (std::isfinite(factors.values[row])) {
-            by_date[factors.dates[row]].push_back(row);
+        if (!std::isfinite(factors.values[row])) {
+            continue;
         }
+        auto [it, inserted] =
+            date_ids.try_emplace(factors.dates[row], buckets.size());
+        if (inserted) {
+            buckets.emplace_back();
+        }
+        buckets[it->second].push_back(row);
     }
-    for (const auto& entry : by_date) {
-        std::vector<double> values;
-        values.reserve(entry.second.size());
-        for (const std::size_t row : entry.second) {
-            values.push_back(factors.values[row]);
+    std::vector<double> values;
+    const bool use_rank = (method == "cross_section_rank");
+    for (const auto& rows : buckets) {
+        values.resize(rows.size());
+        for (std::size_t i = 0U; i < rows.size(); ++i) {
+            values[i] = factors.values[rows[i]];
         }
-        if (method == "cross_section_rank") {
+        if (use_rank) {
             const auto ranked = ranks(values);
-            for (std::size_t index = 0; index < entry.second.size(); ++index) {
-                factors.values[entry.second[index]] =
-                    ranked[index] / static_cast<double>(values.size());
+            const double inv_n = 1.0 / static_cast<double>(values.size());
+            for (std::size_t index = 0; index < rows.size(); ++index) {
+                factors.values[rows[index]] = ranked[index] * inv_n;
             }
         } else {
             const double mean = mean_of(values);
             const double deviation = std_of(values);
-            for (std::size_t index = 0; index < entry.second.size(); ++index) {
-                factors.values[entry.second[index]] =
+            for (std::size_t index = 0; index < rows.size(); ++index) {
+                factors.values[rows[index]] =
                     deviation > 0.0
                         ? (values[index] - mean) / deviation
                         : 0.0;
@@ -940,16 +949,18 @@ research_result assemble_research(
         quantile_tables[index] = mean_return_by_quantile(
             prepared.by_horizon[index].second, false, false, false, false);
     }
-    std::map<timestamp, std::size_t> date_position;
+    std::unordered_map<timestamp, std::size_t> date_position;
+    date_position.reserve(dates);
     for (std::size_t index = 0; index < dates; ++index) {
-        date_position[result.information_coefficient.dates[index]] = index;
+        date_position.emplace(result.information_coefficient.dates[index],
+                              index);
     }
     for (std::size_t label = 0; label < labels; ++label) {
         const auto& prepared_horizon = prepared.by_horizon[label].second;
         const auto& ic = ics[label];
         for (std::size_t index = 0; index < ic.dates.size(); ++index) {
             result.information_coefficient.values
-                [date_position[ic.dates[index]] * labels + label] =
+                [date_position.find(ic.dates[index])->second * labels + label] =
                 ic.values[index];
         }
         result.coverage[label] = prepared_horizon.rows.size();
@@ -1002,6 +1013,11 @@ research_result assemble_research(
         }
     }
     result.stability_lags = spec.stability_lags;
+    std::size_t label_row_count = 0U;
+    for (const auto& entry : prepared.by_horizon) {
+        label_row_count += entry.second.rows.size();
+    }
+    result.labels.reserve(label_row_count);
     for (const auto& [label, horizon] : prepared.by_horizon) {
         for (const auto& row : horizon.rows) {
             if (!row.forward_returns.empty()) {
@@ -1010,11 +1026,6 @@ research_result assemble_research(
             }
         }
     }
-    std::size_t label_row_count = 0U;
-    for (const auto& entry : prepared.by_horizon) {
-        label_row_count += entry.second.rows.size();
-    }
-    result.labels.reserve(label_row_count);
     result.status = result.coverage.empty() ? "UNEVALUABLE" : "OK";
     for (const std::size_t count : result.coverage) {
         if (count == 0U) {
@@ -1884,44 +1895,99 @@ std::vector<research_correlation_row> research_factor_correlations(
         return {};
     }
     std::set<std::string> names;
-    std::vector<std::map<timestamp, std::map<std::string, double>>> panels;
-    panels.reserve(factors.size());
+    std::vector<timestamp> all_dates;
+    std::unordered_map<std::string_view, std::uint32_t> raw_assets;
+    std::vector<std::string_view> unique_asset_views;
     for (const auto& factor : factors) {
         if (factor.name.empty() || !names.insert(factor.name).second) {
             throw factor_data_error{
                 "factor names must be non-empty and unique"};
         }
-        std::map<timestamp, std::map<std::string, double>> by_date;
         for (std::size_t row = 0; row < factor.values.dates.size(); ++row) {
             if (!std::isfinite(factor.values.values[row])) {
                 continue;
             }
-            by_date[factor.values.dates[row]][factor.values.assets[row]] =
-                factor.values.values[row];
+            all_dates.push_back(factor.values.dates[row]);
+            auto [it, inserted] = raw_assets.try_emplace(
+                std::string_view{factor.values.assets[row]},
+                static_cast<std::uint32_t>(unique_asset_views.size()));
+            if (inserted) {
+                unique_asset_views.push_back(
+                    std::string_view{factor.values.assets[row]});
+            }
         }
-        panels.push_back(std::move(by_date));
     }
+    std::sort(all_dates.begin(), all_dates.end());
+    all_dates.erase(std::unique(all_dates.begin(), all_dates.end()),
+                    all_dates.end());
+    std::unordered_map<timestamp, std::size_t> date_to_id;
+    date_to_id.reserve(all_dates.size());
+    for (std::size_t i = 0U; i < all_dates.size(); ++i) {
+        date_to_id.emplace(all_dates[i], i);
+    }
+
+    std::vector<std::string_view> sorted_assets = unique_asset_views;
+    std::sort(sorted_assets.begin(), sorted_assets.end());
+    std::unordered_map<std::string_view, std::size_t> asset_to_id;
+    asset_to_id.reserve(sorted_assets.size());
+    for (std::size_t i = 0U; i < sorted_assets.size(); ++i) {
+        asset_to_id.emplace(sorted_assets[i], i);
+    }
+
+    const std::size_t D = all_dates.size();
+    const std::size_t A = sorted_assets.size();
+    const std::size_t grid_cells = D * A;
+    std::vector<std::vector<double>> grids(
+        factors.size(), std::vector<double>(grid_cells, nan));
+    std::vector<std::vector<unsigned char>> has_date(
+        factors.size(), std::vector<unsigned char>(D, 0U));
+
+    for (std::size_t f = 0U; f < factors.size(); ++f) {
+        const auto& fv = factors[f].values;
+        auto& grid = grids[f];
+        auto& d_mask = has_date[f];
+        for (std::size_t row = 0U; row < fv.dates.size(); ++row) {
+            const double val = fv.values[row];
+            if (!std::isfinite(val)) {
+                continue;
+            }
+            const std::size_t d = date_to_id.find(fv.dates[row])->second;
+            const std::size_t a =
+                asset_to_id.find(std::string_view{fv.assets[row]})->second;
+            grid[d * A + a] = val;
+            d_mask[d] = 1U;
+        }
+    }
+
     std::vector<research_correlation_row> result;
+    std::vector<double> x_values;
+    std::vector<double> y_values;
+    x_values.reserve(A);
+    y_values.reserve(A);
+    std::vector<double> correlations;
+    correlations.reserve(D);
+
     for (std::size_t left = 0; left < factors.size(); ++left) {
         for (std::size_t right = left + 1U; right < factors.size(); ++right) {
-            std::vector<double> correlations;
-            const auto& left_panel = panels[left];
-            const auto& right_panel = panels[right];
-            for (const auto& [date, left_values] : left_panel) {
-                const auto found = right_panel.find(date);
-                if (found == right_panel.end()) {
+            correlations.clear();
+            const auto& g_left = grids[left];
+            const auto& g_right = grids[right];
+            const auto& m_left = has_date[left];
+            const auto& m_right = has_date[right];
+            for (std::size_t d = 0U; d < D; ++d) {
+                if (m_left[d] == 0U || m_right[d] == 0U) {
                     continue;
                 }
-                const auto& right_values = found->second;
-                std::vector<double> x_values;
-                std::vector<double> y_values;
-                for (const auto& [asset, value] : left_values) {
-                    const auto other = right_values.find(asset);
-                    if (other == right_values.end()) {
-                        continue;
+                x_values.clear();
+                y_values.clear();
+                const std::size_t row_off = d * A;
+                for (std::size_t a = 0U; a < A; ++a) {
+                    const double xv = g_left[row_off + a];
+                    const double yv = g_right[row_off + a];
+                    if (std::isfinite(xv) && std::isfinite(yv)) {
+                        x_values.push_back(xv);
+                        y_values.push_back(yv);
                     }
-                    x_values.push_back(value);
-                    y_values.push_back(other->second);
                 }
                 if (x_values.size() <
                     static_cast<std::size_t>(min_assets)) {

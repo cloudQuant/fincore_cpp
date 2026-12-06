@@ -12,9 +12,11 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -200,6 +202,85 @@ void validate_config(const factor_analysis_config& config) {
 
 std::vector<factor_quantile_statistics> quantile_statistics(
     const prepared_factor_data& data) {
+    if (data.rows.empty()) {
+        return {};
+    }
+    int min_q = std::numeric_limits<int>::max();
+    int max_q = std::numeric_limits<int>::min();
+    for (const auto& row : data.rows) {
+        if (std::isfinite(row.factor)) {
+            min_q = std::min(min_q, row.quantile);
+            max_q = std::max(max_q, row.quantile);
+        }
+    }
+    if (min_q > max_q) {
+        return {};
+    }
+    if (static_cast<long long>(max_q) - static_cast<long long>(min_q) <= 64LL) {
+        const auto span = static_cast<std::size_t>(
+            static_cast<long long>(max_q) - static_cast<long long>(min_q) +
+            1LL);
+        std::vector<std::size_t> counts(span, 0U);
+        std::vector<double> mins(span, std::numeric_limits<double>::infinity());
+        std::vector<double> maxs(span, -std::numeric_limits<double>::infinity());
+        std::vector<double> sums(span, 0.0);
+        std::size_t total = 0U;
+        for (const auto& row : data.rows) {
+            if (!std::isfinite(row.factor)) {
+                continue;
+            }
+            const auto slot = static_cast<std::size_t>(
+                static_cast<long long>(row.quantile) -
+                static_cast<long long>(min_q));
+            ++counts[slot];
+            ++total;
+            mins[slot] = std::min(mins[slot], row.factor);
+            maxs[slot] = std::max(maxs[slot], row.factor);
+            sums[slot] += row.factor;
+        }
+        std::vector<double> means(span, 0.0);
+        for (std::size_t s = 0U; s < span; ++s) {
+            if (counts[s] > 0U) {
+                means[s] = sums[s] / static_cast<double>(counts[s]);
+            }
+        }
+        std::vector<double> vars(span, 0.0);
+        for (const auto& row : data.rows) {
+            if (!std::isfinite(row.factor)) {
+                continue;
+            }
+            const auto slot = static_cast<std::size_t>(
+                static_cast<long long>(row.quantile) -
+                static_cast<long long>(min_q));
+            const double dev = row.factor - means[slot];
+            vars[slot] += dev * dev;
+        }
+        std::vector<factor_quantile_statistics> result;
+        result.reserve(span);
+        for (std::size_t s = 0U; s < span; ++s) {
+            if (counts[s] == 0U) {
+                continue;
+            }
+            factor_quantile_statistics stat;
+            stat.quantile = static_cast<int>(static_cast<long long>(min_q) +
+                                             static_cast<long long>(s));
+            stat.minimum = mins[s];
+            stat.maximum = maxs[s];
+            stat.count = counts[s];
+            stat.mean = means[s];
+            stat.stddev = counts[s] > 1U
+                              ? std::sqrt(vars[s] /
+                                          static_cast<double>(counts[s] - 1U))
+                              : nan;
+            if (total > 0U) {
+                stat.count_percent = static_cast<double>(counts[s]) /
+                                     static_cast<double>(total) * 100.0;
+            }
+            result.push_back(stat);
+        }
+        return result;
+    }
+
     std::map<int, std::vector<double>> values;
     for (const auto& row : data.rows) {
         if (std::isfinite(row.factor)) {
@@ -293,41 +374,100 @@ factor_time_information_table monthly_information(
     factor_time_information_table table;
     table.frequency = frequency;
     table.labels = information.labels;
-    using month_group = std::pair<timestamp, std::string>;
-    std::map<month_group, std::vector<double>> sums;
-    std::map<month_group, std::vector<std::size_t>> counts;
-    for (std::size_t date = 0; date < information.dates.size(); ++date) {
-        const timestamp month = month_end_of(information.dates[date]);
-        const std::string group = information.groups.empty()
-                                      ? std::string{}
-                                      : information.groups[date];
-        const month_group key{month, group};
-        auto& row = sums[key];
-        auto& row_counts = counts[key];
-        row.resize(information.labels.size(), 0.0);
-        row_counts.resize(information.labels.size(), 0U);
-        for (std::size_t label = 0; label < information.labels.size();
-             ++label) {
-            const double value =
-                information.values[date * information.labels.size() + label];
-            if (std::isfinite(value)) {
-                row[label] += value;
-                ++row_counts[label];
+    const std::size_t L = information.labels.size();
+    const std::size_t N = information.dates.size();
+    if (N == 0U) {
+        return table;
+    }
+    const bool has_groups = !information.groups.empty();
+    std::unordered_map<std::string_view, std::uint32_t> raw_gids;
+    std::vector<std::string_view> gviews;
+    std::vector<std::uint32_t> row_gid(N, 0U);
+    if (has_groups) {
+        raw_gids.reserve(64U);
+        for (std::size_t i = 0U; i < N; ++i) {
+            const std::string_view gv{information.groups[i]};
+            auto [it, ins] = raw_gids.try_emplace(
+                gv, static_cast<std::uint32_t>(gviews.size()));
+            if (ins) {
+                gviews.push_back(gv);
+            }
+            row_gid[i] = it->second;
+        }
+        const std::size_t G = gviews.size();
+        std::vector<std::size_t> order(G);
+        std::iota(order.begin(), order.end(), 0U);
+        std::sort(order.begin(), order.end(),
+                  [&gviews](const std::size_t a, const std::size_t b) {
+                      return gviews[a] < gviews[b];
+                  });
+        std::vector<std::string_view> sorted_gviews(G);
+        std::vector<std::uint32_t> remap(G);
+        for (std::size_t pos = 0U; pos < G; ++pos) {
+            sorted_gviews[pos] = gviews[order[pos]];
+            remap[order[pos]] = static_cast<std::uint32_t>(pos);
+        }
+        gviews = std::move(sorted_gviews);
+        for (std::size_t i = 0U; i < N; ++i) {
+            row_gid[i] = remap[row_gid[i]];
+        }
+    }
+
+    std::vector<timestamp> row_month(N);
+    std::vector<timestamp> unique_months;
+    unique_months.reserve(64U);
+    for (std::size_t i = 0U; i < N; ++i) {
+        const timestamp m = month_end_of(information.dates[i]);
+        row_month[i] = m;
+        if (unique_months.empty() || unique_months.back() != m) {
+            unique_months.push_back(m);
+        }
+    }
+    std::sort(unique_months.begin(), unique_months.end());
+    unique_months.erase(
+        std::unique(unique_months.begin(), unique_months.end()),
+        unique_months.end());
+    std::unordered_map<timestamp, std::uint32_t> month_lookup;
+    month_lookup.reserve(unique_months.size());
+    for (std::size_t m = 0U; m < unique_months.size(); ++m) {
+        month_lookup.emplace(unique_months[m], static_cast<std::uint32_t>(m));
+    }
+
+    const std::size_t M = unique_months.size();
+    const std::size_t G = has_groups ? gviews.size() : 1U;
+    const std::size_t cells = M * G;
+    std::vector<unsigned char> present(cells, 0U);
+    std::vector<double> sums(cells * L, 0.0);
+    std::vector<std::size_t> counts(cells * L, 0U);
+    for (std::size_t i = 0U; i < N; ++i) {
+        const std::size_t mid = month_lookup.find(row_month[i])->second;
+        const std::size_t gid = has_groups ? row_gid[i] : 0U;
+        const std::size_t cell = mid * G + gid;
+        present[cell] = 1U;
+        for (std::size_t label = 0U; label < L; ++label) {
+            const double v = information.values[i * L + label];
+            if (std::isfinite(v)) {
+                sums[cell * L + label] += v;
+                ++counts[cell * L + label];
             }
         }
     }
-    for (const auto& [key, row] : sums) {
-        const auto& [month, group] = key;
-        table.dates.push_back(month);
-        if (!information.groups.empty()) {
-            table.groups.push_back(group);
-        }
-        for (std::size_t label = 0; label < row.size(); ++label) {
-            const std::size_t count = counts[key][label];
-            table.means.push_back(count > 0U
-                                      ? row[label] /
-                                            static_cast<double>(count)
-                                      : nan);
+    for (std::size_t mid = 0U; mid < M; ++mid) {
+        for (std::size_t gid = 0U; gid < G; ++gid) {
+            const std::size_t cell = mid * G + gid;
+            if (present[cell] == 0U) {
+                continue;
+            }
+            table.dates.push_back(unique_months[mid]);
+            if (has_groups) {
+                table.groups.emplace_back(gviews[gid]);
+            }
+            for (std::size_t label = 0U; label < L; ++label) {
+                const std::size_t cnt = counts[cell * L + label];
+                table.means.push_back(
+                    cnt > 0U ? sums[cell * L + label] / static_cast<double>(cnt)
+                             : nan);
+            }
         }
     }
     return table;
@@ -473,13 +613,19 @@ void validate_event_input(const dataframe& event_returns) {
 class fingerprint_sink {
 public:
     void u64(const std::uint64_t value) {
-        std::array<std::uint8_t, 8> bytes{};
-        for (int index = 0; index < 8; ++index) {
-            bytes[static_cast<std::size_t>(index)] =
-                static_cast<std::uint8_t>(
-                    (value >> (56 - 8 * index)) & 0xffU);
+        if (used_ + 8U > buffer_.size()) {
+            flush();
         }
-        write(std::span<const std::uint8_t>(bytes));
+        std::uint8_t* p = buffer_.data() + used_;
+        p[0] = static_cast<std::uint8_t>((value >> 56U) & 0xffU);
+        p[1] = static_cast<std::uint8_t>((value >> 48U) & 0xffU);
+        p[2] = static_cast<std::uint8_t>((value >> 40U) & 0xffU);
+        p[3] = static_cast<std::uint8_t>((value >> 32U) & 0xffU);
+        p[4] = static_cast<std::uint8_t>((value >> 24U) & 0xffU);
+        p[5] = static_cast<std::uint8_t>((value >> 16U) & 0xffU);
+        p[6] = static_cast<std::uint8_t>((value >> 8U) & 0xffU);
+        p[7] = static_cast<std::uint8_t>(value & 0xffU);
+        used_ += 8U;
     }
 
     void i64(const std::int64_t value) {
@@ -497,10 +643,12 @@ public:
     }
 
     void text(const std::string_view value) {
-        size(value.size());
-        write(std::span<const std::uint8_t>(
-            reinterpret_cast<const std::uint8_t*>(value.data()),
-            value.size()));
+        u64(static_cast<std::uint64_t>(value.size()));
+        if (!value.empty()) {
+            write(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(value.data()),
+                value.size()));
+        }
     }
 
     void write(const std::span<const std::uint8_t> data) {
@@ -668,7 +816,21 @@ static factor_analysis_model analyze_factor_impl(
         validate_event_input(*event_returns);
     }
     const auto periods = selected_periods(factor_data, config.periods);
-    const auto analysis_data = select_periods(factor_data, periods);
+    std::optional<prepared_factor_data> selected_storage;
+    const prepared_factor_data* analysis_ptr = &factor_data;
+    if (periods == factor_data.forward_labels) {
+        for (const auto& row : factor_data.rows) {
+            if (row.forward_returns.size() !=
+                factor_data.forward_labels.size()) {
+                throw factor_data_error{
+                    "prepared rows must match the forward label count"};
+            }
+        }
+    } else {
+        selected_storage.emplace(select_periods(factor_data, periods));
+        analysis_ptr = &*selected_storage;
+    }
+    const prepared_factor_data& analysis_data = *analysis_ptr;
 
     factor_analysis_model model;
     model.factor_data = factor_data;
@@ -716,14 +878,22 @@ static factor_analysis_model analyze_factor_impl(
         }
     }
 
-    for (const int lag : config.turnover_periods) {
-        for (const int quantile : quantiles) {
+    const std::vector<int> quantiles_vec(quantiles.begin(), quantiles.end());
+    const auto top_rank_autocorr = detail::factor_rank_autocorrelation_many(
+        analysis_data, config.turnover_periods);
+    auto top_turnovers = detail::quantile_turnover_all_lags(
+        analysis_data, quantiles_vec, config.turnover_periods);
+    for (std::size_t lag_idx = 0U; lag_idx < config.turnover_periods.size();
+         ++lag_idx) {
+        const int lag = config.turnover_periods[lag_idx];
+        for (std::size_t q_idx = 0U; q_idx < quantiles_vec.size(); ++q_idx) {
             model.quantile_turnover.push_back(
-                {quantile, lag,
-                 quantile_turnover(analysis_data, quantile, lag)});
+                {quantiles_vec[q_idx], lag,
+                 std::move(top_turnovers[lag_idx * quantiles_vec.size() +
+                                         q_idx])});
         }
         model.rank_autocorrelation.push_back(
-            {lag, factor_rank_autocorrelation(analysis_data, lag)});
+            {lag, top_rank_autocorr[lag_idx]});
     }
 
     for (const auto& period : periods) {
@@ -733,9 +903,9 @@ static factor_analysis_model analyze_factor_impl(
                  model.factor_returns, period)});
         model.factor_positions.push_back(
             {period,
-             factor_positions(analysis_data, period, config.long_short,
-                              config.group_neutral, config.equal_weight, {},
-                              {}, model.factor_weights)});
+             detail::factor_positions_from_weights(
+                 analysis_data, period,
+                 std::span<const factor_weight_row>{model.factor_weights})});
     }
     model.quantile_cumulative_returns =
         quantile_cumulative_curves(model.mean_returns_by_date, periods);
@@ -745,13 +915,56 @@ static factor_analysis_model analyze_factor_impl(
     }
 
     if (config.by_group) {
-        std::set<std::string> group_names;
-        for (const auto& row : analysis_data.rows) {
+        std::unordered_map<std::string_view, std::uint32_t> raw_gids;
+        raw_gids.reserve(64U);
+        std::vector<std::string_view> raw_gviews;
+        std::vector<std::uint32_t> row_raw_gid(analysis_data.rows.size());
+        for (std::size_t r = 0U; r < analysis_data.rows.size(); ++r) {
+            const auto& row = analysis_data.rows[r];
             if (!row.has_group) {
                 throw factor_data_error{
                     "factor_data must contain groups when by_group=true"};
             }
-            group_names.insert(row.group);
+            const std::string_view gv{row.group};
+            auto [it, ins] = raw_gids.try_emplace(
+                gv, static_cast<std::uint32_t>(raw_gviews.size()));
+            if (ins) {
+                raw_gviews.push_back(gv);
+            }
+            row_raw_gid[r] = it->second;
+        }
+        const std::size_t num_groups = raw_gviews.size();
+        std::vector<std::size_t> g_order(num_groups);
+        std::iota(g_order.begin(), g_order.end(), 0U);
+        std::sort(g_order.begin(), g_order.end(),
+                  [&raw_gviews](const std::size_t a, const std::size_t b) {
+                      return raw_gviews[a] < raw_gviews[b];
+                  });
+        std::vector<std::string> group_names;
+        group_names.reserve(num_groups);
+        std::vector<std::uint32_t> raw_to_sorted(num_groups);
+        for (std::size_t g = 0U; g < num_groups; ++g) {
+            group_names.emplace_back(raw_gviews[g_order[g]]);
+            raw_to_sorted[g_order[g]] = static_cast<std::uint32_t>(g);
+        }
+        std::unordered_map<std::string_view, std::size_t> group_id_map;
+        group_id_map.reserve(num_groups);
+        for (std::size_t g = 0U; g < num_groups; ++g) {
+            group_id_map.emplace(std::string_view{group_names[g]}, g);
+        }
+
+        std::vector<std::uint32_t> group_offsets(num_groups + 1U, 0U);
+        for (std::size_t r = 0U; r < analysis_data.rows.size(); ++r) {
+            ++group_offsets[raw_to_sorted[row_raw_gid[r]] + 1U];
+        }
+        for (std::size_t g = 0U; g < num_groups; ++g) {
+            group_offsets[g + 1U] += group_offsets[g];
+        }
+        std::vector<std::uint32_t> group_row_indices(analysis_data.rows.size());
+        auto group_cursor = group_offsets;
+        for (std::size_t r = 0U; r < analysis_data.rows.size(); ++r) {
+            const std::size_t g = raw_to_sorted[row_raw_gid[r]];
+            group_row_indices[group_cursor[g]++] = static_cast<std::uint32_t>(r);
         }
 
         // These tables are computed over the full date universe before the
@@ -778,34 +991,128 @@ static factor_analysis_model analyze_factor_impl(
                 *quantiles.begin());
         }
 
-        for (const auto& group : group_names) {
-            factor_group_snapshot snapshot;
-            snapshot.group = group;
-            snapshot.mean_returns_by_quantile =
-                select_group_rows(grouped_quantile_returns, group);
-            snapshot.mean_returns_by_date =
-                select_group_rows(grouped_date_returns, group);
-            snapshot.mean_return_spread =
-                select_group_rows(grouped_spread, group);
-            snapshot.information_coefficient =
-                select_group_rows(grouped_information, group);
-            snapshot.mean_information_coefficient =
-                select_group_rows(grouped_mean_information, group);
-            for (const auto& information : grouped_time_information) {
-                snapshot.time_aggregated_information.push_back(
-                    select_group_rows(information, group));
+        model.group_snapshots.resize(num_groups);
+        const std::size_t L = periods.size();
+        const std::size_t q_date_width =
+            grouped_date_returns.quantiles.size() * L;
+        for (std::size_t g = 0U; g < num_groups; ++g) {
+            auto& snap = model.group_snapshots[g];
+            snap.group = group_names[g];
+            snap.mean_returns_by_quantile.labels =
+                grouped_quantile_returns.labels;
+            snap.mean_returns_by_date.quantiles =
+                grouped_date_returns.quantiles;
+            snap.mean_returns_by_date.labels = grouped_date_returns.labels;
+            snap.information_coefficient.labels = grouped_information.labels;
+            snap.mean_information_coefficient =
+                select_group_rows(grouped_mean_information, group_names[g]);
+            snap.time_aggregated_information.resize(
+                grouped_time_information.size());
+            for (std::size_t t = 0U; t < grouped_time_information.size(); ++t) {
+                snap.time_aggregated_information[t].frequency =
+                    grouped_time_information[t].frequency;
+                snap.time_aggregated_information[t].labels =
+                    grouped_time_information[t].labels;
             }
-            model.group_snapshots.push_back(std::move(snapshot));
+        }
+        for (std::size_t row = 0U;
+             row < grouped_quantile_returns.quantiles.size(); ++row) {
+            const std::size_t g =
+                group_id_map.find(
+                    std::string_view{grouped_quantile_returns.groups[row]})
+                    ->second;
+            auto& dst = model.group_snapshots[g].mean_returns_by_quantile;
+            dst.quantiles.push_back(grouped_quantile_returns.quantiles[row]);
+            dst.groups.push_back(group_names[g]);
+            for (std::size_t l = 0U; l < L; ++l) {
+                dst.means.push_back(
+                    grouped_quantile_returns.means[row * L + l]);
+                dst.standard_errors.push_back(
+                    grouped_quantile_returns.standard_errors[row * L + l]);
+            }
+        }
+        for (std::size_t row = 0U; row < grouped_date_returns.dates.size();
+             ++row) {
+            const std::size_t g =
+                group_id_map.find(
+                    std::string_view{grouped_date_returns.groups[row]})
+                    ->second;
+            auto& dst = model.group_snapshots[g].mean_returns_by_date;
+            dst.dates.push_back(grouped_date_returns.dates[row]);
+            dst.groups.push_back(group_names[g]);
+            const auto beg = static_cast<std::ptrdiff_t>(row * q_date_width);
+            const auto end =
+                static_cast<std::ptrdiff_t>((row + 1U) * q_date_width);
+            dst.means.insert(dst.means.end(),
+                             grouped_date_returns.means.begin() + beg,
+                             grouped_date_returns.means.begin() + end);
+            dst.standard_errors.insert(
+                dst.standard_errors.end(),
+                grouped_date_returns.standard_errors.begin() + beg,
+                grouped_date_returns.standard_errors.begin() + end);
+        }
+        for (std::size_t row = 0U; row < grouped_spread.labels.size(); ++row) {
+            const std::size_t g =
+                group_id_map.find(
+                    std::string_view{grouped_spread.groups[row]})
+                    ->second;
+            model.group_snapshots[g].mean_return_spread.push_back(
+                {grouped_spread.labels[row], grouped_spread.spreads[row],
+                 grouped_spread.standard_errors[row], group_names[g]});
+        }
+        for (std::size_t row = 0U; row < grouped_information.dates.size();
+             ++row) {
+            const std::size_t g =
+                group_id_map.find(
+                    std::string_view{grouped_information.groups[row]})
+                    ->second;
+            auto& dst = model.group_snapshots[g].information_coefficient;
+            dst.dates.push_back(grouped_information.dates[row]);
+            dst.groups.push_back(group_names[g]);
+            const auto beg = static_cast<std::ptrdiff_t>(row * L);
+            const auto end = static_cast<std::ptrdiff_t>((row + 1U) * L);
+            dst.values.insert(dst.values.end(),
+                              grouped_information.values.begin() + beg,
+                              grouped_information.values.begin() + end);
+        }
+        for (std::size_t t = 0U; t < grouped_time_information.size(); ++t) {
+            const auto& info = grouped_time_information[t];
+            for (std::size_t row = 0U; row < info.dates.size(); ++row) {
+                const std::size_t g =
+                    group_id_map.find(std::string_view{info.groups[row]})
+                        ->second;
+                auto& dst =
+                    model.group_snapshots[g].time_aggregated_information[t];
+                dst.dates.push_back(info.dates[row]);
+                dst.groups.push_back(group_names[g]);
+                const auto beg = static_cast<std::ptrdiff_t>(row * L);
+                const auto end = static_cast<std::ptrdiff_t>((row + 1U) * L);
+                dst.means.insert(dst.means.end(), info.means.begin() + beg,
+                                 info.means.begin() + end);
+            }
         }
 
-        for (const auto& group : group_names) {
-            prepared_factor_data group_data;
-            group_data.forward_labels = analysis_data.forward_labels;
-            group_data.loss_report = analysis_data.loss_report;
-            for (const auto& row : analysis_data.rows) {
-                if (row.has_group && row.group == group) {
-                    group_data.rows.push_back(row);
-                }
+        model.grouped_results.reserve(num_groups);
+        prepared_factor_data group_data;
+        group_data.forward_labels = analysis_data.forward_labels;
+        group_data.loss_report = analysis_data.loss_report;
+        for (std::size_t g = 0U; g < num_groups; ++g) {
+            const auto& group = group_names[g];
+            const std::uint32_t g_beg = group_offsets[g];
+            const std::uint32_t g_end = group_offsets[g + 1U];
+            const std::size_t g_cnt = g_end - g_beg;
+            group_data.rows.resize(g_cnt);
+            for (std::size_t k = 0U; k < g_cnt; ++k) {
+                const auto& src = analysis_data.rows[group_row_indices[g_beg + k]];
+                auto& dst = group_data.rows[k];
+                dst.date = src.date;
+                dst.asset = src.asset;
+                dst.factor = src.factor;
+                dst.quantile = src.quantile;
+                dst.group = src.group;
+                dst.has_group = src.has_group;
+                dst.forward_returns.assign(src.forward_returns.begin(),
+                                           src.forward_returns.end());
             }
             factor_group_analysis grouped;
             grouped.group = group;
@@ -822,18 +1129,37 @@ static factor_analysis_model analyze_factor_impl(
             grouped.mean_information_coefficient =
                 detail::summarize_information_coefficient(
                     grouped.information_coefficient);
-            std::set<int> group_quantiles;
-            for (const auto& row : group_data.rows) {
-                group_quantiles.insert(row.quantile);
+            std::vector<int> group_quantiles;
+            group_quantiles.reserve(grouped.quantile_statistics.size());
+            for (const auto& qs : grouped.quantile_statistics) {
+                group_quantiles.push_back(qs.quantile);
             }
-            for (const int lag : config.turnover_periods) {
-                for (const int quantile : group_quantiles) {
+            if (group_quantiles.empty()) {
+                std::set<int> group_quantiles_set;
+                for (const auto& row : group_data.rows) {
+                    group_quantiles_set.insert(row.quantile);
+                }
+                group_quantiles.assign(group_quantiles_set.begin(),
+                                       group_quantiles_set.end());
+            }
+            const auto grp_autocorr =
+                detail::factor_rank_autocorrelation_many(
+                    group_data, config.turnover_periods);
+            auto grp_turnovers = detail::quantile_turnover_all_lags(
+                group_data, group_quantiles, config.turnover_periods);
+            for (std::size_t lag_idx = 0U;
+                 lag_idx < config.turnover_periods.size(); ++lag_idx) {
+                const int lag = config.turnover_periods[lag_idx];
+                for (std::size_t q_idx = 0U; q_idx < group_quantiles.size();
+                     ++q_idx) {
                     grouped.quantile_turnover.push_back(
-                        {quantile, lag,
-                         quantile_turnover(group_data, quantile, lag)});
+                        {group_quantiles[q_idx], lag,
+                         std::move(grp_turnovers[lag_idx *
+                                                     group_quantiles.size() +
+                                                 q_idx])});
                 }
                 grouped.rank_autocorrelation.push_back(
-                    {lag, factor_rank_autocorrelation(group_data, lag)});
+                    {lag, grp_autocorr[lag_idx]});
             }
             model.grouped_results.push_back(std::move(grouped));
         }

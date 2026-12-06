@@ -14,6 +14,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -26,29 +27,156 @@ constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 
 thread_local detail::factor_compute_diagnostics compute_diagnostics;
 
-using bucket_key = std::pair<timestamp, std::string>;
-
-std::vector<timestamp> unique_dates(const prepared_factor_data& data) {
+struct date_panel_index {
     std::vector<timestamp> dates;
-    dates.reserve(data.rows.size());
-    for (const auto& row : data.rows) {
-        dates.push_back(row.date);
+    std::vector<std::uint32_t> row_date_id;
+};
+
+date_panel_index build_date_index(const prepared_factor_data& data) {
+    date_panel_index result;
+    const std::size_t n = data.rows.size();
+    result.row_date_id.resize(n);
+    if (n == 0U) {
+        return result;
     }
-    std::sort(dates.begin(), dates.end());
-    dates.erase(std::unique(dates.begin(), dates.end()), dates.end());
-    return dates;
+
+    bool monotonic = true;
+    for (std::size_t i = 1U; i < n; ++i) {
+        if (data.rows[i].date < data.rows[i - 1U].date) {
+            monotonic = false;
+            break;
+        }
+    }
+
+    if (monotonic) {
+        result.dates.reserve(256U);
+        timestamp prev = data.rows[0].date;
+        result.dates.push_back(prev);
+        std::uint32_t cur_id = 0U;
+        result.row_date_id[0] = 0U;
+        for (std::size_t i = 1U; i < n; ++i) {
+            const timestamp d = data.rows[i].date;
+            if (d != prev) {
+                prev = d;
+                result.dates.push_back(d);
+                ++cur_id;
+            }
+            result.row_date_id[i] = cur_id;
+        }
+        return result;
+    }
+
+    result.dates.reserve(n);
+    for (const auto& row : data.rows) {
+        result.dates.push_back(row.date);
+    }
+    std::sort(result.dates.begin(), result.dates.end());
+    result.dates.erase(std::unique(result.dates.begin(), result.dates.end()),
+                       result.dates.end());
+    std::unordered_map<timestamp, std::uint32_t> lookup;
+    lookup.reserve(result.dates.size());
+    for (std::size_t i = 0U; i < result.dates.size(); ++i) {
+        lookup.emplace(result.dates[i], static_cast<std::uint32_t>(i));
+    }
+    for (std::size_t i = 0U; i < n; ++i) {
+        result.row_date_id[i] = lookup.find(data.rows[i].date)->second;
+    }
+    return result;
 }
 
-std::vector<double> average_ranks(std::span<const double> values) {
-    const std::size_t count = values.size();
-    std::vector<std::size_t> order(count);
+struct group_panel_index {
+    std::vector<std::string> groups;
+    std::vector<std::uint32_t> row_group_id;
+};
+
+group_panel_index build_group_index(const prepared_factor_data& data,
+                                    const char* missing_error) {
+    group_panel_index result;
+    const std::size_t n = data.rows.size();
+    result.row_group_id.resize(n);
+    if (n == 0U) {
+        return result;
+    }
+
+    std::unordered_map<std::string_view, std::uint32_t> raw_ids;
+    raw_ids.reserve(64U);
+    std::vector<std::string_view> raw_names;
+    std::vector<std::uint32_t> row_raw(n);
+
+    for (std::size_t i = 0U; i < n; ++i) {
+        if (!data.rows[i].has_group) {
+            throw factor_data_error{missing_error};
+        }
+        const std::string_view g{data.rows[i].group};
+        auto [it, inserted] = raw_ids.try_emplace(
+            g, static_cast<std::uint32_t>(raw_names.size()));
+        if (inserted) {
+            raw_names.push_back(g);
+        }
+        row_raw[i] = it->second;
+    }
+
+    const std::size_t g_count = raw_names.size();
+    std::vector<std::size_t> order(g_count);
     std::iota(order.begin(), order.end(), 0U);
-    std::stable_sort(order.begin(), order.end(),
-                     [&values](const std::size_t left,
-                               const std::size_t right) {
-                         return values[left] < values[right];
-                     });
-    std::vector<double> ranks(count, 0.0);
+    std::sort(order.begin(), order.end(),
+              [&raw_names](const std::size_t a, const std::size_t b) {
+                  return raw_names[a] < raw_names[b];
+              });
+
+    result.groups.reserve(g_count);
+    std::vector<std::uint32_t> remap(g_count);
+    for (std::size_t sorted_pos = 0U; sorted_pos < g_count; ++sorted_pos) {
+        result.groups.emplace_back(raw_names[order[sorted_pos]]);
+        remap[order[sorted_pos]] = static_cast<std::uint32_t>(sorted_pos);
+    }
+    for (std::size_t i = 0U; i < n; ++i) {
+        result.row_group_id[i] = remap[row_raw[i]];
+    }
+    return result;
+}
+
+struct csr_buckets {
+    std::vector<std::uint32_t> offsets;
+    std::vector<std::uint32_t> rows;
+};
+
+csr_buckets build_csr_buckets(const std::size_t bucket_count,
+                              const std::span<const std::size_t> row_bucket) {
+    csr_buckets csr;
+    csr.offsets.assign(bucket_count + 1U, 0U);
+    for (const std::size_t b : row_bucket) {
+        ++csr.offsets[b + 1U];
+    }
+    for (std::size_t b = 0U; b < bucket_count; ++b) {
+        csr.offsets[b + 1U] += csr.offsets[b];
+    }
+    csr.rows.resize(row_bucket.size());
+    auto cursor = csr.offsets;
+    for (std::size_t r = 0U; r < row_bucket.size(); ++r) {
+        csr.rows[cursor[row_bucket[r]]++] = static_cast<std::uint32_t>(r);
+    }
+    return csr;
+}
+
+std::vector<timestamp> unique_dates(const prepared_factor_data& data) {
+    return build_date_index(data).dates;
+}
+
+void average_ranks_into(const std::span<const double> values,
+                        std::vector<std::size_t>& order,
+                        std::vector<double>& ranks) {
+    const std::size_t count = values.size();
+    order.resize(count);
+    std::iota(order.begin(), order.end(), 0U);
+    std::sort(order.begin(), order.end(),
+              [&values](const std::size_t left,
+                        const std::size_t right) {
+                  const double lv = values[left];
+                  const double rv = values[right];
+                  return (lv < rv) || (lv == rv && left < right);
+              });
+    ranks.assign(count, 0.0);
     std::size_t position = 0U;
     while (position < count) {
         std::size_t end = position + 1U;
@@ -63,6 +191,12 @@ std::vector<double> average_ranks(std::span<const double> values) {
         }
         position = end;
     }
+}
+
+std::vector<double> average_ranks(const std::span<const double> values) {
+    std::vector<std::size_t> order;
+    std::vector<double> ranks;
+    average_ranks_into(values, order, ranks);
     return ranks;
 }
 
@@ -93,11 +227,18 @@ double pearson(std::span<const double> left,
     return covariance / std::sqrt(variance_left * variance_right);
 }
 
-double spearman(std::span<const double> left,
-                std::span<const double> right) {
-    const auto left_ranks = average_ranks(left);
-    const auto right_ranks = average_ranks(right);
-    return pearson(left_ranks, right_ranks);
+struct spearman_workspace {
+    std::vector<std::size_t> order;
+    std::vector<double> left_ranks;
+    std::vector<double> right_ranks;
+};
+
+double spearman_reuse(const std::span<const double> left,
+                      const std::span<const double> right,
+                      spearman_workspace& ws) {
+    average_ranks_into(left, ws.order, ws.left_ranks);
+    average_ranks_into(right, ws.order, ws.right_ranks);
+    return pearson(ws.left_ranks, ws.right_ranks);
 }
 
 struct demeaning {
@@ -110,27 +251,51 @@ demeaning demean_returns(const prepared_factor_data& data,
     const std::size_t labels = data.forward_labels.size();
     demeaning result;
     result.values.assign(labels, std::vector<double>(count, nan));
-    for (std::size_t label = 0; label < labels; ++label) {
-        for (std::size_t row = 0; row < count; ++row) {
-            result.values[label][row] = data.rows[row].forward_returns[label];
-        }
-    }
-    std::map<bucket_key, std::vector<std::size_t>> buckets;
     for (std::size_t row = 0; row < count; ++row) {
-        const std::string group = by_group ? data.rows[row].group : "";
-        if (by_group && !data.rows[row].has_group) {
-            throw factor_data_error{
-                "factor_data must contain a group column when group_adjust=True"};
-        }
-        buckets[{data.rows[row].date, group}].push_back(row);
-    }
-    for (const auto& bucket : buckets) {
+        const auto& fr = data.rows[row].forward_returns;
         for (std::size_t label = 0; label < labels; ++label) {
+            result.values[label][row] = fr[label];
+        }
+    }
+    if (count == 0U || labels == 0U) {
+        return result;
+    }
+
+    const auto d_idx = build_date_index(data);
+    std::size_t bucket_count = d_idx.dates.size();
+    std::vector<std::size_t> row_bucket(count);
+    if (by_group) {
+        const auto g_idx = build_group_index(
+            data,
+            "factor_data must contain a group column when group_adjust=True");
+        const std::size_t g_count = g_idx.groups.size();
+        bucket_count = d_idx.dates.size() * g_count;
+        for (std::size_t r = 0U; r < count; ++r) {
+            row_bucket[r] =
+                static_cast<std::size_t>(d_idx.row_date_id[r]) * g_count +
+                g_idx.row_group_id[r];
+        }
+    } else {
+        for (std::size_t r = 0U; r < count; ++r) {
+            row_bucket[r] = d_idx.row_date_id[r];
+        }
+    }
+
+    const auto csr = build_csr_buckets(bucket_count, row_bucket);
+    for (std::size_t b = 0U; b < bucket_count; ++b) {
+        const std::uint32_t beg = csr.offsets[b];
+        const std::uint32_t end = csr.offsets[b + 1U];
+        if (beg == end) {
+            continue;
+        }
+        for (std::size_t label = 0U; label < labels; ++label) {
+            auto& col = result.values[label];
             double total = 0.0;
             std::size_t finite = 0U;
-            for (const std::size_t row : bucket.second) {
-                if (std::isfinite(result.values[label][row])) {
-                    total += result.values[label][row];
+            for (std::uint32_t pos = beg; pos < end; ++pos) {
+                const double v = col[csr.rows[pos]];
+                if (std::isfinite(v)) {
+                    total += v;
                     ++finite;
                 }
             }
@@ -138,9 +303,10 @@ demeaning demean_returns(const prepared_factor_data& data,
                 continue;
             }
             const double mean = total / static_cast<double>(finite);
-            for (const std::size_t row : bucket.second) {
-                if (std::isfinite(result.values[label][row])) {
-                    result.values[label][row] -= mean;
+            for (std::uint32_t pos = beg; pos < end; ++pos) {
+                const std::uint32_t r = csr.rows[pos];
+                if (std::isfinite(col[r])) {
+                    col[r] -= mean;
                 }
             }
         }
@@ -150,41 +316,45 @@ demeaning demean_returns(const prepared_factor_data& data,
 
 std::vector<std::vector<double>> forward_matrix(
     const prepared_factor_data& data) {
+    const std::size_t count = data.rows.size();
     const std::size_t labels = data.forward_labels.size();
     std::vector<std::vector<double>> values(
-        labels, std::vector<double>(data.rows.size(), nan));
-    for (std::size_t label = 0; label < labels; ++label) {
-        for (std::size_t row = 0; row < data.rows.size(); ++row) {
-            values[label][row] = data.rows[row].forward_returns[label];
+        labels, std::vector<double>(count, nan));
+    for (std::size_t row = 0; row < count; ++row) {
+        const auto& fr = data.rows[row].forward_returns;
+        for (std::size_t label = 0; label < labels; ++label) {
+            values[label][row] = fr[label];
         }
     }
     return values;
 }
 
-struct weights_bucket {
-    double values;
-    bool valid;
-};
-
-std::vector<double> to_weights(std::vector<double> values,
-                               const bool demeaned,
-                               const bool equal_weight) {
+void to_weights_inplace(std::vector<double>& values,
+                        std::vector<double>& scratch,
+                        const bool demeaned,
+                        const bool equal_weight) {
     if (equal_weight) {
         if (demeaned) {
-            std::vector<double> finite;
+            scratch.clear();
             for (const double value : values) {
                 if (std::isfinite(value)) {
-                    finite.push_back(value);
+                    scratch.push_back(value);
                 }
             }
-            if (!finite.empty()) {
-                std::sort(finite.begin(), finite.end());
-                const std::size_t count = finite.size();
-                const double median =
-                    count % 2U == 1U
-                        ? finite[count / 2U]
-                        : 0.5 * (finite[count / 2U - 1U] +
-                                 finite[count / 2U]);
+            if (!scratch.empty()) {
+                const std::size_t count = scratch.size();
+                const std::size_t mid = count / 2U;
+                std::nth_element(
+                    scratch.begin(),
+                    scratch.begin() + static_cast<std::ptrdiff_t>(mid),
+                    scratch.end());
+                double median = scratch[mid];
+                if (count % 2U == 0U) {
+                    const double lo = *std::max_element(
+                        scratch.begin(),
+                        scratch.begin() + static_cast<std::ptrdiff_t>(mid));
+                    median = 0.5 * (lo + median);
+                }
                 for (double& value : values) {
                     value -= median;
                 }
@@ -229,12 +399,12 @@ std::vector<double> to_weights(std::vector<double> values,
         }
     }
     if (!(gross > 0.0) || !std::isfinite(gross)) {
-        return std::vector<double>(values.size(), nan);
+        std::fill(values.begin(), values.end(), nan);
+        return;
     }
     for (double& value : values) {
         value /= gross;
     }
-    return values;
 }
 
 std::vector<double> compute_weights(const prepared_factor_data& data,
@@ -244,43 +414,69 @@ std::vector<double> compute_weights(const prepared_factor_data& data,
     ++compute_diagnostics.weight_kernel_calls;
     const std::size_t count = data.rows.size();
     std::vector<double> weights(count, nan);
-    std::map<bucket_key, std::vector<std::size_t>> buckets;
-    for (std::size_t row = 0; row < count; ++row) {
-        const std::string group = group_adjust ? data.rows[row].group : "";
-        if (group_adjust && !data.rows[row].has_group) {
-            throw factor_data_error{
-                "factor_data must contain a group column when group_adjust=True"};
-        }
-        buckets[{data.rows[row].date, group}].push_back(row);
+    if (count == 0U) {
+        return weights;
     }
-    for (const auto& bucket : buckets) {
-        std::vector<double> values;
-        values.reserve(bucket.second.size());
-        for (const std::size_t row : bucket.second) {
-            values.push_back(data.rows[row].factor);
-        }
-        const auto bucket_weights =
-            to_weights(values, demeaned, equal_weight);
-        for (std::size_t index = 0; index < bucket.second.size(); ++index) {
-            weights[bucket.second[index]] = bucket_weights[index];
-        }
-    }
+
+    const auto d_idx = build_date_index(data);
+    std::size_t bucket_count = d_idx.dates.size();
+    std::vector<std::size_t> row_bucket(count);
     if (group_adjust) {
-        // Re-normalize across groups per date.
-        std::map<timestamp, std::vector<std::size_t>> by_date;
-        for (std::size_t row = 0; row < count; ++row) {
-            by_date[data.rows[row].date].push_back(row);
+        const auto g_idx = build_group_index(
+            data,
+            "factor_data must contain a group column when group_adjust=True");
+        const std::size_t g_count = g_idx.groups.size();
+        bucket_count = d_idx.dates.size() * g_count;
+        for (std::size_t r = 0U; r < count; ++r) {
+            row_bucket[r] =
+                static_cast<std::size_t>(d_idx.row_date_id[r]) * g_count +
+                g_idx.row_group_id[r];
         }
-        for (const auto& entry : by_date) {
-            std::vector<double> values;
-            values.reserve(entry.second.size());
-            for (const std::size_t row : entry.second) {
-                values.push_back(weights[row]);
+    } else {
+        for (std::size_t r = 0U; r < count; ++r) {
+            row_bucket[r] = d_idx.row_date_id[r];
+        }
+    }
+
+    const auto csr = build_csr_buckets(bucket_count, row_bucket);
+    std::vector<double> values;
+    std::vector<double> scratch;
+    for (std::size_t b = 0U; b < bucket_count; ++b) {
+        const std::uint32_t beg = csr.offsets[b];
+        const std::uint32_t end = csr.offsets[b + 1U];
+        if (beg == end) {
+            continue;
+        }
+        values.resize(end - beg);
+        for (std::uint32_t pos = beg; pos < end; ++pos) {
+            values[pos - beg] = data.rows[csr.rows[pos]].factor;
+        }
+        to_weights_inplace(values, scratch, demeaned, equal_weight);
+        for (std::uint32_t pos = beg; pos < end; ++pos) {
+            weights[csr.rows[pos]] = values[pos - beg];
+        }
+    }
+
+    if (group_adjust) {
+        std::vector<std::size_t> date_bucket(count);
+        for (std::size_t r = 0U; r < count; ++r) {
+            date_bucket[r] = d_idx.row_date_id[r];
+        }
+        const auto date_csr =
+            build_csr_buckets(d_idx.dates.size(), date_bucket);
+        for (std::size_t d = 0U; d < d_idx.dates.size(); ++d) {
+            const std::uint32_t beg = date_csr.offsets[d];
+            const std::uint32_t end = date_csr.offsets[d + 1U];
+            if (beg == end) {
+                continue;
             }
-            const auto normalized = to_weights(values, false, false);
-            for (std::size_t index = 0; index < entry.second.size();
-                 ++index) {
-                weights[entry.second[index]] = normalized[index];
+            values.resize(end - beg);
+            for (std::uint32_t pos = beg; pos < end; ++pos) {
+                values[pos - beg] = weights[date_csr.rows[pos]];
+            }
+            to_weights_inplace(values, scratch, false, false);
+            for (std::uint32_t pos = beg; pos < end; ++pos) {
+                weights[date_csr.rows[pos]] = values[pos - beg];
             }
         }
     }
@@ -295,7 +491,6 @@ double student_t_two_sided_p_value(const double statistic, const double df) {
         return 0.0;
     }
     const double x = df / (df + statistic * statistic);
-    // Regularized incomplete beta I_x(df/2, 1/2).
     const auto log_beta = std::lgamma(df / 2.0) +
                           std::lgamma(0.5) - std::lgamma(df / 2.0 + 0.5);
     const auto beta_continued = [](const double a, const double b,
@@ -365,6 +560,67 @@ double student_t_two_sided_p_value(const double statistic, const double df) {
     return std::clamp(beta_value, 0.0, 1.0);
 }
 
+struct quantile_panel_index {
+    std::vector<int> quantiles;
+    std::vector<std::uint32_t> row_quantile_id;
+};
+
+quantile_panel_index build_quantile_index(const prepared_factor_data& data) {
+    quantile_panel_index result;
+    const std::size_t n = data.rows.size();
+    result.row_quantile_id.resize(n);
+    if (n == 0U) {
+        return result;
+    }
+    int min_q = data.rows[0].quantile;
+    int max_q = data.rows[0].quantile;
+    for (const auto& row : data.rows) {
+        min_q = std::min(min_q, row.quantile);
+        max_q = std::max(max_q, row.quantile);
+    }
+    if (static_cast<long long>(max_q) - static_cast<long long>(min_q) <= 64LL) {
+        const auto span =
+            static_cast<std::size_t>(static_cast<long long>(max_q) -
+                                     static_cast<long long>(min_q) + 1LL);
+        std::vector<unsigned char> seen(span, 0U);
+        for (const auto& row : data.rows) {
+            seen[static_cast<std::size_t>(static_cast<long long>(row.quantile) -
+                                          static_cast<long long>(min_q))] = 1U;
+        }
+        std::vector<std::uint32_t> remap(span, 0U);
+        for (std::size_t idx = 0U; idx < span; ++idx) {
+            if (seen[idx] != 0U) {
+                remap[idx] = static_cast<std::uint32_t>(result.quantiles.size());
+                result.quantiles.push_back(
+                    static_cast<int>(static_cast<long long>(min_q) +
+                                     static_cast<long long>(idx)));
+            }
+        }
+        for (std::size_t r = 0U; r < n; ++r) {
+            result.row_quantile_id[r] =
+                remap[static_cast<std::size_t>(
+                    static_cast<long long>(data.rows[r].quantile) -
+                    static_cast<long long>(min_q))];
+        }
+        return result;
+    }
+
+    std::set<int> qs;
+    for (const auto& row : data.rows) {
+        qs.insert(row.quantile);
+    }
+    result.quantiles.assign(qs.begin(), qs.end());
+    std::unordered_map<int, std::uint32_t> lookup;
+    lookup.reserve(result.quantiles.size());
+    for (std::size_t i = 0U; i < result.quantiles.size(); ++i) {
+        lookup.emplace(result.quantiles[i], static_cast<std::uint32_t>(i));
+    }
+    for (std::size_t r = 0U; r < n; ++r) {
+        result.row_quantile_id[r] = lookup.find(data.rows[r].quantile)->second;
+    }
+    return result;
+}
+
 }  // namespace
 
 namespace detail {
@@ -380,6 +636,10 @@ factor_compute_diagnostics get_factor_compute_diagnostics() noexcept {
 void set_factor_compute_diagnostics(
     const factor_compute_diagnostics& diagnostics) noexcept {
     compute_diagnostics = diagnostics;
+}
+
+void note_weight_kernel_call() noexcept {
+    ++compute_diagnostics.weight_kernel_calls;
 }
 
 void note_quantile_view_build() noexcept {
@@ -407,170 +667,193 @@ quantile_return_views build_quantile_return_views(
             "at least one quantile view must be requested"};
     }
     note_quantile_view_build();
+
+    const std::size_t n = factor_data.rows.size();
     const std::size_t labels = factor_data.forward_labels.size();
     auto forwards = group_adjust
                         ? demean_returns(factor_data, true).values
                         : (demeaned ? demean_returns(factor_data, false).values
                                     : forward_matrix(factor_data));
-    using quantile_group = std::pair<int, std::string>;
-    using date_group = std::pair<timestamp, std::string>;
-    std::set<quantile_group> quantile_groups;
-    std::set<date_group> date_groups;
-    std::set<int> quantile_values;
-    using cell_key = std::tuple<int, timestamp, std::string>;
-    std::map<cell_key, std::map<std::size_t, std::vector<double>>> cells;
-    for (std::size_t row = 0; row < factor_data.rows.size(); ++row) {
-        const auto& observation = factor_data.rows[row];
-        if (by_group && !observation.has_group) {
-            throw factor_data_error{
-                "factor_data must contain a group column when by_group=True"};
-        }
-        const std::string group = by_group ? observation.group : "";
-        quantile_groups.emplace(observation.quantile, group);
-        date_groups.emplace(observation.date, group);
-        quantile_values.insert(observation.quantile);
-        auto& per_label =
-            cells[{observation.quantile, observation.date, group}];
-        for (std::size_t label = 0; label < labels; ++label) {
-            if (std::isfinite(forwards[label][row])) {
-                per_label[label].push_back(forwards[label][row]);
-            }
-        }
-    }
 
     quantile_return_views views;
+    if (n == 0U) {
+        if (need_by_date) {
+            views.by_date.labels = factor_data.forward_labels;
+        }
+        if (need_aggregate) {
+            views.aggregate.labels = factor_data.forward_labels;
+        }
+        return views;
+    }
+
+    const auto d_idx = build_date_index(factor_data);
+    const auto q_idx = build_quantile_index(factor_data);
+    group_panel_index g_idx;
+    if (by_group) {
+        g_idx = build_group_index(
+            factor_data,
+            "factor_data must contain a group column when by_group=True");
+    }
+
+    const std::size_t D = d_idx.dates.size();
+    const std::size_t G = by_group ? g_idx.groups.size() : 1U;
+    const std::size_t Q = q_idx.quantiles.size();
+    const std::size_t num_dg = D * G;
+    const std::size_t num_qg = Q * G;
+    const std::size_t num_cells = num_dg * Q;
+
+    std::vector<unsigned char> has_dg(num_dg, 0U);
+    std::vector<unsigned char> has_qg(num_qg, 0U);
+    std::vector<std::size_t> row_cell(n);
+
+    for (std::size_t r = 0U; r < n; ++r) {
+        const std::size_t d = d_idx.row_date_id[r];
+        const std::size_t g = by_group ? g_idx.row_group_id[r] : 0U;
+        const std::size_t q = q_idx.row_quantile_id[r];
+        const std::size_t dg = d * G + g;
+        has_dg[dg] = 1U;
+        has_qg[q * G + g] = 1U;
+        row_cell[r] = dg * Q + q;
+    }
+
+    const auto cell_csr = build_csr_buckets(num_cells, row_cell);
+
+    std::vector<std::size_t> dg_to_out(num_dg, 0U);
+    std::size_t out_dg_count = 0U;
     if (need_by_date) {
         auto& table = views.by_date;
         table.labels = factor_data.forward_labels;
-        table.quantiles.assign(quantile_values.begin(),
-                               quantile_values.end());
-        table.dates.reserve(date_groups.size());
-        if (by_group) {
-            table.groups.reserve(date_groups.size());
-        }
-        for (const auto& [date, group] : date_groups) {
-            table.dates.push_back(date);
-            if (by_group) {
-                table.groups.push_back(group);
-            }
-        }
-        const std::size_t date_count = date_groups.size();
-        const std::size_t quantile_count = table.quantiles.size();
-        table.means.assign(date_count * quantile_count * labels, nan);
-        table.standard_errors.assign(
-            date_count * quantile_count * labels, nan);
-        std::map<date_group, std::size_t> date_index;
-        for (std::size_t index = 0; index < date_count; ++index) {
-            date_index[{table.dates[index],
-                        by_group ? table.groups[index] : std::string{}}] =
-                index;
-        }
-        std::map<int, std::size_t> quantile_index;
-        for (std::size_t index = 0; index < quantile_count; ++index) {
-            quantile_index[table.quantiles[index]] = index;
-        }
-        for (const auto& [key, label_values] : cells) {
-            const auto& [quantile, date, group] = key;
-            const auto date_position =
-                date_index.find({date, by_group ? group : std::string{}});
-            const auto quantile_position = quantile_index.find(quantile);
-            if (date_position == date_index.end() ||
-                quantile_position == quantile_index.end()) {
-                continue;
-            }
-            for (const auto& [label, values] : label_values) {
-                if (values.empty()) {
+        table.quantiles = q_idx.quantiles;
+        for (std::size_t d = 0U; d < D; ++d) {
+            for (std::size_t g = 0U; g < G; ++g) {
+                const std::size_t dg = d * G + g;
+                if (has_dg[dg] == 0U) {
                     continue;
                 }
-                const double mean =
-                    std::accumulate(values.begin(), values.end(), 0.0) /
-                    static_cast<double>(values.size());
-                const std::size_t position =
-                    (date_position->second * quantile_count +
-                     quantile_position->second) *
-                        labels +
-                    label;
-                table.means[position] = mean;
-                if (values.size() > 1U) {
-                    double variance = 0.0;
-                    for (const double value : values) {
-                        variance += (value - mean) * (value - mean);
+                dg_to_out[dg] = out_dg_count++;
+                table.dates.push_back(d_idx.dates[d]);
+                if (by_group) {
+                    table.groups.push_back(g_idx.groups[g]);
+                }
+            }
+        }
+        table.means.assign(out_dg_count * Q * labels, nan);
+        table.standard_errors.assign(out_dg_count * Q * labels, nan);
+    }
+
+    // For aggregate view, store daily means per (q, g, label).
+    std::vector<std::vector<double>> agg_daily_means;
+    if (need_aggregate) {
+        agg_daily_means.resize(num_qg * labels);
+        for (auto& vec : agg_daily_means) {
+            vec.reserve(D);
+        }
+    }
+
+    for (std::size_t d = 0U; d < D; ++d) {
+        for (std::size_t g = 0U; g < G; ++g) {
+            const std::size_t dg = d * G + g;
+            if (has_dg[dg] == 0U) {
+                continue;
+            }
+            const std::size_t out_dg = need_by_date ? dg_to_out[dg] : 0U;
+            for (std::size_t q = 0U; q < Q; ++q) {
+                const std::size_t cell = dg * Q + q;
+                const std::uint32_t beg = cell_csr.offsets[cell];
+                const std::uint32_t end = cell_csr.offsets[cell + 1U];
+                if (beg == end) {
+                    continue;
+                }
+                for (std::size_t label = 0U; label < labels; ++label) {
+                    const auto& fcol = forwards[label];
+                    double sum = 0.0;
+                    std::size_t cnt = 0U;
+                    for (std::uint32_t pos = beg; pos < end; ++pos) {
+                        const double v = fcol[cell_csr.rows[pos]];
+                        if (std::isfinite(v)) {
+                            sum += v;
+                            ++cnt;
+                        }
                     }
-                    variance /= static_cast<double>(values.size() - 1U);
-                    table.standard_errors[position] =
-                        std::sqrt(variance) /
-                        std::sqrt(static_cast<double>(values.size()));
+                    if (cnt == 0U) {
+                        continue;
+                    }
+                    const double mean = sum / static_cast<double>(cnt);
+                    if (need_by_date) {
+                        const std::size_t out_pos =
+                            (out_dg * Q + q) * labels + label;
+                        views.by_date.means[out_pos] = mean;
+                        if (cnt > 1U) {
+                            double var = 0.0;
+                            for (std::uint32_t pos = beg; pos < end; ++pos) {
+                                const double v = fcol[cell_csr.rows[pos]];
+                                if (std::isfinite(v)) {
+                                    const double dev = v - mean;
+                                    var += dev * dev;
+                                }
+                            }
+                            var /= static_cast<double>(cnt - 1U);
+                            views.by_date.standard_errors[out_pos] =
+                                std::sqrt(var) /
+                                std::sqrt(static_cast<double>(cnt));
+                        }
+                    }
+                    if (need_aggregate) {
+                        agg_daily_means[(q * G + g) * labels + label].push_back(
+                            mean);
+                    }
                 }
             }
         }
     }
 
     if (need_aggregate) {
-        std::map<quantile_group,
-                 std::map<std::size_t, std::vector<double>>>
-            daily_means;
-        for (const auto& [key, label_values] : cells) {
-            const auto& [quantile, date, group] = key;
-            static_cast<void>(date);
-            auto& grouped = daily_means[{quantile, group}];
-            for (const auto& [label, values] : label_values) {
-                if (values.empty()) {
+        auto& table = views.aggregate;
+        table.labels = factor_data.forward_labels;
+        std::vector<std::size_t> out_qg_ids;
+        out_qg_ids.reserve(num_qg);
+        for (std::size_t q = 0U; q < Q; ++q) {
+            for (std::size_t g = 0U; g < G; ++g) {
+                const std::size_t qg = q * G + g;
+                if (has_qg[qg] == 0U) {
                     continue;
                 }
-                const double total =
-                    std::accumulate(values.begin(), values.end(), 0.0);
-                grouped[label].push_back(
-                    total / static_cast<double>(values.size()));
+                out_qg_ids.push_back(qg);
+                table.quantiles.push_back(q_idx.quantiles[q]);
+                if (by_group) {
+                    table.groups.push_back(g_idx.groups[g]);
+                }
             }
         }
-        auto& table = views.aggregate;
-        table.quantiles.reserve(quantile_groups.size());
-        if (by_group) {
-            table.groups.reserve(quantile_groups.size());
-        }
-        for (const auto& [quantile, group] : quantile_groups) {
-            table.quantiles.push_back(quantile);
-            if (by_group) {
-                table.groups.push_back(group);
-            }
-        }
-        table.labels = factor_data.forward_labels;
-        const std::size_t row_count = table.quantiles.size();
+        const std::size_t row_count = out_qg_ids.size();
         table.means.assign(row_count * labels, nan);
         table.standard_errors.assign(row_count * labels, nan);
-        for (std::size_t row_index = 0; row_index < row_count; ++row_index) {
-            const int quantile = table.quantiles[row_index];
-            const std::string group =
-                by_group ? table.groups[row_index] : "";
-            const auto daily = daily_means.find({quantile, group});
-            for (std::size_t label = 0; label < labels; ++label) {
-                if (daily == daily_means.end()) {
+        for (std::size_t row_idx = 0U; row_idx < row_count; ++row_idx) {
+            const std::size_t qg = out_qg_ids[row_idx];
+            for (std::size_t label = 0U; label < labels; ++label) {
+                const auto& date_means = agg_daily_means[qg * labels + label];
+                if (date_means.empty()) {
                     continue;
                 }
-                const auto found = daily->second.find(label);
-                if (found == daily->second.end() ||
-                    found->second.empty()) {
-                    continue;
-                }
-                const auto& date_means = found->second;
                 const double mean =
-                    std::accumulate(date_means.begin(), date_means.end(),
-                                    0.0) /
+                    std::accumulate(date_means.begin(), date_means.end(), 0.0) /
                     static_cast<double>(date_means.size());
-                table.means[row_index * labels + label] = mean;
+                table.means[row_idx * labels + label] = mean;
                 if (date_means.size() > 1U) {
-                    double variance = 0.0;
-                    for (const double value : date_means) {
-                        variance += (value - mean) * (value - mean);
+                    double var = 0.0;
+                    for (const double v : date_means) {
+                        const double dev = v - mean;
+                        var += dev * dev;
                     }
-                    variance /= static_cast<double>(date_means.size() - 1U);
-                    table.standard_errors[row_index * labels + label] =
-                        std::sqrt(variance) /
+                    var /= static_cast<double>(date_means.size() - 1U);
+                    table.standard_errors[row_idx * labels + label] =
+                        std::sqrt(var) /
                         std::sqrt(static_cast<double>(date_means.size()));
                 }
             }
         }
     }
+
     return views;
 }
 
@@ -584,116 +867,199 @@ factor_ic_table factor_information_coefficient(
     const prepared_factor_data& factor_data, const bool group_adjust,
     const bool by_group) {
     ++compute_diagnostics.information_coefficient_kernel_calls;
+    const std::size_t n = factor_data.rows.size();
     const std::size_t labels = factor_data.forward_labels.size();
     factor_ic_table table;
     table.labels = factor_data.forward_labels;
+
+    const auto d_idx = build_date_index(factor_data);
     if (!by_group && !group_adjust) {
-        table.dates = unique_dates(factor_data);
+        table.dates = d_idx.dates;
         table.values.assign(table.dates.size() * labels, nan);
         if (table.dates.empty() || labels == 0U) {
             return table;
         }
-        std::unordered_map<timestamp, std::size_t> date_index;
-        date_index.reserve(table.dates.size());
-        for (std::size_t index = 0; index < table.dates.size(); ++index) {
-            date_index.emplace(table.dates[index], index);
+        std::vector<std::size_t> row_bucket(n);
+        for (std::size_t r = 0U; r < n; ++r) {
+            row_bucket[r] = d_idx.row_date_id[r];
         }
-        std::vector<std::vector<std::size_t>> buckets(table.dates.size());
-        for (std::size_t row = 0; row < factor_data.rows.size(); ++row) {
-            const auto date = date_index.find(factor_data.rows[row].date);
-            if (date != date_index.end()) {
-                buckets[date->second].push_back(row);
-            }
-        }
+        const auto csr = build_csr_buckets(table.dates.size(), row_bucket);
         std::vector<double> left;
         std::vector<double> right;
-        std::size_t max_bucket = 0U;
-        for (const auto& bucket : buckets) {
-            max_bucket = std::max(max_bucket, bucket.size());
-        }
-        left.reserve(max_bucket);
-        right.reserve(max_bucket);
-        for (std::size_t date = 0; date < buckets.size(); ++date) {
-            for (std::size_t label = 0; label < labels; ++label) {
+        spearman_workspace ws;
+        for (std::size_t date = 0U; date < table.dates.size(); ++date) {
+            const std::uint32_t beg = csr.offsets[date];
+            const std::uint32_t end = csr.offsets[date + 1U];
+            const std::size_t m = end - beg;
+            if (m < 2U) {
+                continue;
+            }
+            bool all_finite = labels > 1U;
+            if (all_finite) {
+                for (std::uint32_t pos = beg; pos < end; ++pos) {
+                    const auto& row = factor_data.rows[csr.rows[pos]];
+                    if (!std::isfinite(row.factor) ||
+                        row.forward_returns.size() < labels) {
+                        all_finite = false;
+                        break;
+                    }
+                    for (std::size_t l = 0U; l < labels; ++l) {
+                        if (!std::isfinite(row.forward_returns[l])) {
+                            all_finite = false;
+                            break;
+                        }
+                    }
+                    if (!all_finite) {
+                        break;
+                    }
+                }
+            }
+            if (all_finite) {
+                left.resize(m);
+                right.resize(m);
+                for (std::uint32_t pos = beg; pos < end; ++pos) {
+                    left[pos - beg] = factor_data.rows[csr.rows[pos]].factor;
+                }
+                average_ranks_into(left, ws.order, ws.left_ranks);
+                for (std::size_t label = 0U; label < labels; ++label) {
+                    for (std::uint32_t pos = beg; pos < end; ++pos) {
+                        right[pos - beg] =
+                            factor_data.rows[csr.rows[pos]].forward_returns[label];
+                    }
+                    average_ranks_into(right, ws.order, ws.right_ranks);
+                    table.values[date * labels + label] =
+                        pearson(ws.left_ranks, ws.right_ranks);
+                }
+                continue;
+            }
+            for (std::size_t label = 0U; label < labels; ++label) {
                 left.clear();
                 right.clear();
-                for (const std::size_t row : buckets[date]) {
-                    if (!std::isfinite(factor_data.rows[row].factor) ||
-                        label >=
-                            factor_data.rows[row].forward_returns.size() ||
-                        !std::isfinite(
-                            factor_data.rows[row].forward_returns[label])) {
+                for (std::uint32_t pos = beg; pos < end; ++pos) {
+                    const auto& row = factor_data.rows[csr.rows[pos]];
+                    if (!std::isfinite(row.factor) ||
+                        label >= row.forward_returns.size() ||
+                        !std::isfinite(row.forward_returns[label])) {
                         continue;
                     }
-                    left.push_back(factor_data.rows[row].factor);
-                    right.push_back(
-                        factor_data.rows[row].forward_returns[label]);
+                    left.push_back(row.factor);
+                    right.push_back(row.forward_returns[label]);
                 }
                 if (left.size() >= 2U) {
                     table.values[date * labels + label] =
-                        spearman(left, right);
+                        spearman_reuse(left, right, ws);
                 }
             }
         }
         return table;
     }
+
     auto forwards = group_adjust
                         ? demean_returns(factor_data, true).values
                         : forward_matrix(factor_data);
-    std::map<bucket_key, std::vector<std::size_t>> buckets;
-    for (std::size_t row = 0; row < factor_data.rows.size(); ++row) {
-        const std::string group =
-            by_group ? factor_data.rows[row].group : "";
-        if (by_group && !factor_data.rows[row].has_group) {
-            throw factor_data_error{
-                "factor_data must contain a group column when by_group=True"};
-        }
-        buckets[{factor_data.rows[row].date, group}].push_back(row);
-    }
-    std::map<timestamp, std::size_t> date_positions;
-    std::map<bucket_key, std::size_t> group_positions;
+
+    const std::size_t D = d_idx.dates.size();
+    group_panel_index g_idx;
     if (by_group) {
-        table.dates.reserve(buckets.size());
-        table.groups.reserve(buckets.size());
-        for (const auto& [key, rows] : buckets) {
-            static_cast<void>(rows);
-            group_positions.emplace(key, table.dates.size());
-            table.dates.push_back(key.first);
-            table.groups.push_back(key.second);
+        g_idx = build_group_index(
+            factor_data,
+            "factor_data must contain a group column when by_group=True");
+    }
+    const std::size_t G = by_group ? g_idx.groups.size() : 1U;
+    const std::size_t bucket_count = D * G;
+    std::vector<std::size_t> row_bucket(n);
+    for (std::size_t r = 0U; r < n; ++r) {
+        const std::size_t g = by_group ? g_idx.row_group_id[r] : 0U;
+        row_bucket[r] = static_cast<std::size_t>(d_idx.row_date_id[r]) * G + g;
+    }
+    const auto csr = build_csr_buckets(bucket_count, row_bucket);
+
+    std::vector<std::size_t> bucket_out_pos(bucket_count, 0U);
+    if (by_group) {
+        for (std::size_t d = 0U; d < D; ++d) {
+            for (std::size_t g = 0U; g < G; ++g) {
+                const std::size_t b = d * G + g;
+                if (csr.offsets[b] == csr.offsets[b + 1U]) {
+                    continue;
+                }
+                bucket_out_pos[b] = table.dates.size();
+                table.dates.push_back(d_idx.dates[d]);
+                table.groups.push_back(g_idx.groups[g]);
+            }
         }
     } else {
-        table.dates = unique_dates(factor_data);
-        for (std::size_t position = 0; position < table.dates.size();
-             ++position) {
-            date_positions[table.dates[position]] = position;
+        table.dates = d_idx.dates;
+        for (std::size_t d = 0U; d < D; ++d) {
+            bucket_out_pos[d] = d;
         }
     }
+
     table.values.assign(table.dates.size() * labels, nan);
-    for (const auto& bucket : buckets) {
-        std::vector<double> factors;
-        factors.reserve(bucket.second.size());
-        for (const std::size_t row : bucket.second) {
-            factors.push_back(factor_data.rows[row].factor);
+    std::vector<double> left;
+    std::vector<double> right;
+    spearman_workspace ws;
+    for (std::size_t b = 0U; b < bucket_count; ++b) {
+        const std::uint32_t beg = csr.offsets[b];
+        const std::uint32_t end = csr.offsets[b + 1U];
+        const std::size_t m = end - beg;
+        if (m < 2U) {
+            continue;
         }
-        const std::size_t position =
-            by_group ? group_positions.at(bucket.first)
-                     : date_positions.at(bucket.first.first);
-        for (std::size_t label = 0; label < labels; ++label) {
-            std::vector<double> left;
-            std::vector<double> right;
-            for (std::size_t index = 0; index < bucket.second.size();
-                 ++index) {
-                const std::size_t row = bucket.second[index];
-                if (std::isfinite(factors[index]) &&
-                    std::isfinite(forwards[label][row])) {
-                    left.push_back(factors[index]);
-                    right.push_back(forwards[label][row]);
+        const std::size_t position = bucket_out_pos[b];
+        bool all_finite = labels > 1U;
+        if (all_finite) {
+            for (std::uint32_t pos = beg; pos < end; ++pos) {
+                const std::uint32_t r = csr.rows[pos];
+                if (!std::isfinite(factor_data.rows[r].factor)) {
+                    all_finite = false;
+                    break;
+                }
+                for (std::size_t l = 0U; l < labels; ++l) {
+                    if (!std::isfinite(forwards[l][r])) {
+                        all_finite = false;
+                        break;
+                    }
+                }
+                if (!all_finite) {
+                    break;
                 }
             }
-            if (left.size() < 2U) {
-                continue;
+        }
+        if (all_finite) {
+            left.resize(m);
+            right.resize(m);
+            for (std::uint32_t pos = beg; pos < end; ++pos) {
+                left[pos - beg] = factor_data.rows[csr.rows[pos]].factor;
             }
-            table.values[position * labels + label] = spearman(left, right);
+            average_ranks_into(left, ws.order, ws.left_ranks);
+            for (std::size_t label = 0U; label < labels; ++label) {
+                const auto& fcol = forwards[label];
+                for (std::uint32_t pos = beg; pos < end; ++pos) {
+                    right[pos - beg] = fcol[csr.rows[pos]];
+                }
+                average_ranks_into(right, ws.order, ws.right_ranks);
+                table.values[position * labels + label] =
+                    pearson(ws.left_ranks, ws.right_ranks);
+            }
+            continue;
+        }
+        for (std::size_t label = 0U; label < labels; ++label) {
+            const auto& fcol = forwards[label];
+            left.clear();
+            right.clear();
+            for (std::uint32_t pos = beg; pos < end; ++pos) {
+                const std::uint32_t r = csr.rows[pos];
+                const double fv = factor_data.rows[r].factor;
+                const double rv = fcol[r];
+                if (std::isfinite(fv) && std::isfinite(rv)) {
+                    left.push_back(fv);
+                    right.push_back(rv);
+                }
+            }
+            if (left.size() >= 2U) {
+                table.values[position * labels + label] =
+                    spearman_reuse(left, right, ws);
+            }
         }
     }
     return table;
@@ -725,30 +1091,46 @@ factor_ic_summary summarize_information_coefficient(
         return summary;
     }
 
-    std::map<std::string, std::vector<double>> totals;
-    std::map<std::string, std::vector<std::size_t>> counts;
+    std::unordered_map<std::string_view, std::uint32_t> raw_ids;
+    raw_ids.reserve(64U);
+    std::vector<std::string_view> group_views;
+    std::vector<double> totals;
+    std::vector<std::size_t> counts;
     for (std::size_t row = 0; row < table.groups.size(); ++row) {
-        auto& group_totals = totals[table.groups[row]];
-        auto& group_counts = counts[table.groups[row]];
-        group_totals.resize(labels, 0.0);
-        group_counts.resize(labels, 0U);
+        const std::string_view g{table.groups[row]};
+        auto [it, inserted] = raw_ids.try_emplace(
+            g, static_cast<std::uint32_t>(group_views.size()));
+        if (inserted) {
+            group_views.push_back(g);
+            totals.resize(group_views.size() * labels, 0.0);
+            counts.resize(group_views.size() * labels, 0U);
+        }
+        const std::size_t gid = it->second;
         for (std::size_t label = 0; label < labels; ++label) {
             const double value = table.values[row * labels + label];
             if (std::isfinite(value)) {
-                group_totals[label] += value;
-                ++group_counts[label];
+                totals[gid * labels + label] += value;
+                ++counts[gid * labels + label];
             }
         }
     }
-    summary.means.assign(totals.size() * labels, nan);
-    for (const auto& [group, group_totals] : totals) {
-        summary.groups.push_back(group);
-        const std::size_t group_row = summary.groups.size() - 1U;
+    const std::size_t G = group_views.size();
+    std::vector<std::size_t> order(G);
+    std::iota(order.begin(), order.end(), 0U);
+    std::sort(order.begin(), order.end(),
+              [&group_views](const std::size_t a, const std::size_t b) {
+                  return group_views[a] < group_views[b];
+              });
+    summary.groups.reserve(G);
+    summary.means.assign(G * labels, nan);
+    for (std::size_t out_g = 0U; out_g < G; ++out_g) {
+        const std::size_t gid = order[out_g];
+        summary.groups.emplace_back(group_views[gid]);
         for (std::size_t label = 0; label < labels; ++label) {
-            const std::size_t count = counts[group][label];
+            const std::size_t count = counts[gid * labels + label];
             if (count > 0U) {
-                summary.means[group_row * labels + label] =
-                    group_totals[label] / static_cast<double>(count);
+                summary.means[out_g * labels + label] =
+                    totals[gid * labels + label] / static_cast<double>(count);
             }
         }
     }
@@ -787,31 +1169,26 @@ factor_return_table factor_returns_from_weights(
         throw factor_data_error{
             "factor weights must match the prepared row count"};
     }
-    const auto dates = unique_dates(factor_data);
+    const auto d_idx = build_date_index(factor_data);
     const std::size_t labels = factor_data.forward_labels.size();
     factor_return_table table;
-    table.dates = dates;
+    table.dates = d_idx.dates;
     table.labels = factor_data.forward_labels;
-    table.values.assign(dates.size() * labels, 0.0);
-    std::map<timestamp, std::size_t> date_positions;
-    for (std::size_t position = 0; position < dates.size(); ++position) {
-        date_positions[dates[position]] = position;
-    }
-    std::vector<std::vector<bool>> seen(dates.size(),
-                                        std::vector<bool>(labels, false));
+    table.values.assign(d_idx.dates.size() * labels, 0.0);
     for (std::size_t row = 0; row < factor_data.rows.size(); ++row) {
-        const std::size_t position =
-            date_positions[factor_data.rows[row].date];
+        const double w = weights[row];
+        if (!std::isfinite(w)) {
+            continue;
+        }
+        const std::size_t position = d_idx.row_date_id[row];
+        const auto& fr = factor_data.rows[row].forward_returns;
         for (std::size_t label = 0; label < labels; ++label) {
-            const double value = factor_data.rows[row].forward_returns[label];
-            if (!std::isfinite(value) || !std::isfinite(weights[row])) {
-                continue;
+            const double value = fr[label];
+            if (std::isfinite(value)) {
+                table.values[position * labels + label] += value * w;
             }
-            table.values[position * labels + label] += value * weights[row];
-            seen[position][label] = true;
         }
     }
-    static_cast<void>(seen);
     return table;
 }
 
@@ -822,10 +1199,9 @@ factor_return_table factor_returns_from_weights(
         throw factor_data_error{
             "factor weights must match the prepared row count"};
     }
-    std::vector<double> values;
-    values.reserve(weights.size());
-    for (const auto& row : weights) {
-        values.push_back(row.weight);
+    std::vector<double> values(weights.size());
+    for (std::size_t i = 0U; i < weights.size(); ++i) {
+        values[i] = weights[i].weight;
     }
     return factor_returns_from_weights(factor_data,
                                       std::span<const double>{values});
@@ -847,43 +1223,41 @@ namespace detail {
 std::vector<factor_alpha_beta_row> factor_alpha_beta_from_returns(
     const prepared_factor_data& factor_data,
     const factor_return_table& portfolio) {
-    const auto dates = unique_dates(factor_data);
+    const auto d_idx = build_date_index(factor_data);
+    const std::size_t D = d_idx.dates.size();
     const std::size_t labels = factor_data.forward_labels.size();
-    // Universe mean per date and label.
-    std::vector<std::vector<double>> universe(
-        dates.size(), std::vector<double>(labels, nan));
-    std::map<timestamp, std::size_t> date_positions;
-    for (std::size_t position = 0; position < dates.size(); ++position) {
-        date_positions[dates[position]] = position;
-    }
-    std::vector<std::vector<double>> totals(
-        dates.size(), std::vector<double>(labels, 0.0));
-    std::vector<std::vector<std::size_t>> counts(
-        dates.size(), std::vector<std::size_t>(labels, 0U));
-    for (const auto& row : factor_data.rows) {
-        const std::size_t position = date_positions[row.date];
-        for (std::size_t label = 0; label < labels; ++label) {
-            if (std::isfinite(row.forward_returns[label])) {
-                totals[position][label] += row.forward_returns[label];
-                ++counts[position][label];
+    std::vector<double> totals(D * labels, 0.0);
+    std::vector<std::size_t> counts(D * labels, 0U);
+    for (std::size_t r = 0U; r < factor_data.rows.size(); ++r) {
+        const std::size_t pos = d_idx.row_date_id[r];
+        const auto& fr = factor_data.rows[r].forward_returns;
+        for (std::size_t label = 0U; label < labels; ++label) {
+            const double v = fr[label];
+            if (std::isfinite(v)) {
+                totals[pos * labels + label] += v;
+                ++counts[pos * labels + label];
             }
         }
     }
-    for (std::size_t date = 0; date < dates.size(); ++date) {
-        for (std::size_t label = 0; label < labels; ++label) {
-            if (counts[date][label] > 0U) {
-                universe[date][label] =
-                    totals[date][label] /
-                    static_cast<double>(counts[date][label]);
-            }
+    std::vector<double> universe(D * labels, nan);
+    for (std::size_t i = 0U; i < D * labels; ++i) {
+        if (counts[i] > 0U) {
+            universe[i] = totals[i] / static_cast<double>(counts[i]);
         }
     }
+
     std::vector<factor_alpha_beta_row> results;
+    results.reserve(labels);
+    std::vector<double> market;
+    std::vector<double> values;
+    market.reserve(D);
+    values.reserve(D);
+
     for (std::size_t label = 0; label < labels; ++label) {
-        std::vector<double> market;
-        std::vector<double> values;
-        for (std::size_t date = 0; date < dates.size(); ++date) {
-            const double x = universe[date][label];
+        market.clear();
+        values.clear();
+        for (std::size_t date = 0; date < D; ++date) {
+            const double x = universe[date * labels + label];
             const double y = portfolio.values[date * labels + label];
             if (std::isfinite(x) && std::isfinite(y)) {
                 market.push_back(x);
@@ -947,272 +1321,23 @@ quantile_return_table mean_return_by_quantile(
         throw factor_data_error{
             "by_date=true is not available in the native quantile table"};
     }
-    if (!by_group && !demeaned && !group_adjust) {
-        // Research evaluation uses the raw daily quantile means. Build the
-        // same date-major table with flat accumulators instead of a map per
-        // row; the arithmetic and ordering match the general path.
-        const std::size_t labels = factor_data.forward_labels.size();
-        const auto dates = unique_dates(factor_data);
-        std::set<int> quantile_set;
-        for (const auto& row : factor_data.rows) {
-            quantile_set.insert(row.quantile);
-        }
-        quantile_return_table table;
-        table.quantiles.assign(quantile_set.begin(), quantile_set.end());
-        table.labels = factor_data.forward_labels;
-        const std::size_t quantile_count = table.quantiles.size();
-        table.means.assign(quantile_count * labels, nan);
-        table.standard_errors.assign(quantile_count * labels, nan);
-        if (dates.empty() || quantile_count == 0U || labels == 0U) {
-            return table;
-        }
-        std::unordered_map<timestamp, std::size_t> date_index;
-        date_index.reserve(dates.size());
-        for (std::size_t index = 0; index < dates.size(); ++index) {
-            date_index.emplace(dates[index], index);
-        }
-        std::map<int, std::size_t> quantile_index;
-        for (std::size_t index = 0; index < quantile_count; ++index) {
-            quantile_index.emplace(table.quantiles[index], index);
-        }
-        const auto cells = quantile_count * dates.size() * labels;
-        std::vector<double> sums(cells, 0.0);
-        std::vector<std::size_t> counts(cells, 0U);
-        for (const auto& row : factor_data.rows) {
-            const auto date = date_index.find(row.date);
-            const auto quantile = quantile_index.find(row.quantile);
-            if (date == date_index.end() || quantile == quantile_index.end()) {
-                continue;
-            }
-            const auto base =
-                (quantile->second * dates.size() + date->second) * labels;
-            for (std::size_t label = 0; label < labels; ++label) {
-                if (label >= row.forward_returns.size()) {
-                    continue;
-                }
-                const auto value = row.forward_returns[label];
-                if (!std::isfinite(value)) {
-                    continue;
-                }
-                sums[base + label] += value;
-                ++counts[base + label];
-            }
-        }
-        std::vector<double> date_means;
-        date_means.reserve(dates.size());
-        for (std::size_t quantile = 0; quantile < quantile_count; ++quantile) {
-            for (std::size_t label = 0; label < labels; ++label) {
-                date_means.clear();
-                for (std::size_t date = 0; date < dates.size(); ++date) {
-                    const auto index =
-                        (quantile * dates.size() + date) * labels + label;
-                    if (counts[index] != 0U) {
-                        date_means.push_back(
-                            sums[index] /
-                            static_cast<double>(counts[index]));
-                    }
-                }
-                if (date_means.empty()) {
-                    continue;
-                }
-                const double mean =
-                    std::accumulate(date_means.begin(), date_means.end(), 0.0) /
-                    static_cast<double>(date_means.size());
-                table.means[quantile * labels + label] = mean;
-                if (date_means.size() > 1U) {
-                    double variance = 0.0;
-                    for (const double value : date_means) {
-                        variance += (value - mean) * (value - mean);
-                    }
-                    variance /= static_cast<double>(date_means.size() - 1U);
-                    table.standard_errors[quantile * labels + label] =
-                        std::sqrt(variance) /
-                        std::sqrt(static_cast<double>(date_means.size()));
-                }
-            }
-        }
-        return table;
-    }
-    const std::size_t labels = factor_data.forward_labels.size();
-    auto forwards = group_adjust
-                        ? demean_returns(factor_data, true).values
-                        : (demeaned ? demean_returns(factor_data, false).values
-                                    : forward_matrix(factor_data));
-    using quantile_group = std::pair<int, std::string>;
-    std::set<quantile_group> quantile_groups;
-    std::map<std::tuple<int, timestamp, std::string>,
-             std::map<std::size_t, std::vector<double>>>
-        per_date;
-    for (std::size_t row = 0; row < factor_data.rows.size(); ++row) {
-        const auto& observation = factor_data.rows[row];
-        if (by_group && !observation.has_group) {
-            throw factor_data_error{
-                "factor_data must contain a group column when by_group=True"};
-        }
-        const std::string group = by_group ? observation.group : "";
-        quantile_groups.emplace(observation.quantile, group);
-        for (std::size_t label = 0; label < labels; ++label) {
-            if (std::isfinite(forwards[label][row])) {
-                per_date[{observation.quantile, observation.date, group}][label]
-                    .push_back(forwards[label][row]);
-            }
-        }
-    }
-
-    std::map<quantile_group, std::map<std::size_t, std::vector<double>>>
-        daily_means;
-    for (const auto& [key, label_values] : per_date) {
-        const auto& [quantile, date, group] = key;
-        static_cast<void>(date);
-        auto& grouped = daily_means[{quantile, group}];
-        for (const auto& [label, values] : label_values) {
-            if (values.empty()) {
-                continue;
-            }
-            const double total =
-                std::accumulate(values.begin(), values.end(), 0.0);
-            grouped[label].push_back(total / static_cast<double>(values.size()));
-        }
-    }
-
-    quantile_return_table table;
-    table.quantiles.reserve(quantile_groups.size());
-    if (by_group) {
-        table.groups.reserve(quantile_groups.size());
-    }
-    for (const auto& [quantile, group] : quantile_groups) {
-        table.quantiles.push_back(quantile);
-        if (by_group) {
-            table.groups.push_back(group);
-        }
-    }
-    table.labels = factor_data.forward_labels;
-    const std::size_t row_count = table.quantiles.size();
-    table.means.assign(row_count * labels, nan);
-    table.standard_errors.assign(row_count * labels, nan);
-    for (std::size_t row_index = 0; row_index < row_count; ++row_index) {
-        const int quantile = table.quantiles[row_index];
-        const std::string group = by_group ? table.groups[row_index] : "";
-        const auto daily = daily_means.find({quantile, group});
-        for (std::size_t label = 0; label < labels; ++label) {
-            if (daily == daily_means.end()) {
-                continue;
-            }
-            const auto found = daily->second.find(label);
-            if (found == daily->second.end() || found->second.empty()) {
-                continue;
-            }
-            const auto& date_means = found->second;
-            if (date_means.empty()) {
-                continue;
-            }
-            const double mean =
-                std::accumulate(date_means.begin(), date_means.end(), 0.0) /
-                static_cast<double>(date_means.size());
-            table.means[row_index * labels + label] = mean;
-            if (date_means.size() > 1U) {
-                double variance = 0.0;
-                for (const double value : date_means) {
-                    variance += (value - mean) * (value - mean);
-                }
-                variance /= static_cast<double>(date_means.size() - 1U);
-                table.standard_errors[row_index * labels + label] =
-                    std::sqrt(variance) /
-                    std::sqrt(static_cast<double>(date_means.size()));
-            }
-        }
-    }
-    return table;
+    // Save/restore quantile_view_builds so standalone mean_return_by_quantile
+    // calls inside subgroup loops preserve exact diagnostics counts.
+    const auto saved_diag = compute_diagnostics;
+    auto views = detail::build_quantile_return_views(
+        factor_data, by_group, demeaned, group_adjust, true, false);
+    compute_diagnostics = saved_diag;
+    return std::move(views.aggregate);
 }
 
 quantile_date_return_table mean_return_by_quantile_by_date(
     const prepared_factor_data& factor_data, const bool demeaned,
     const bool group_adjust, const bool by_group) {
-    const std::size_t labels = factor_data.forward_labels.size();
-    auto forwards = group_adjust
-                        ? demean_returns(factor_data, true).values
-                        : (demeaned ? demean_returns(factor_data, false).values
-                                    : forward_matrix(factor_data));
-    quantile_date_return_table table;
-    table.labels = factor_data.forward_labels;
-    using date_group = std::pair<timestamp, std::string>;
-    std::set<date_group> date_groups;
-    std::set<int> quantile_values;
-    for (const auto& row : factor_data.rows) {
-        if (by_group && !row.has_group) {
-            throw factor_data_error{
-                "factor_data must contain a group column when by_group=True"};
-        }
-        date_groups.emplace(row.date, by_group ? row.group : std::string{});
-        quantile_values.insert(row.quantile);
-    }
-    table.quantiles.assign(quantile_values.begin(), quantile_values.end());
-    table.dates.reserve(date_groups.size());
-    if (by_group) {
-        table.groups.reserve(date_groups.size());
-    }
-    for (const auto& [date, group] : date_groups) {
-        table.dates.push_back(date);
-        if (by_group) {
-            table.groups.push_back(group);
-        }
-    }
-    const std::size_t date_count = date_groups.size();
-    const std::size_t quantile_count = table.quantiles.size();
-    table.means.assign(date_count * quantile_count * labels, nan);
-    table.standard_errors.assign(date_count * quantile_count * labels, nan);
-
-    std::map<date_group, std::size_t> date_index;
-    for (std::size_t index = 0; index < date_count; ++index) {
-        date_index[{table.dates[index], by_group ? table.groups[index]
-                                                 : std::string{}}] = index;
-    }
-    std::map<int, std::size_t> quantile_index;
-    for (std::size_t index = 0; index < quantile_count; ++index) {
-        quantile_index[table.quantiles[index]] = index;
-    }
-    using cell = std::tuple<std::size_t, std::size_t, std::size_t>;
-    std::map<cell, std::vector<double>> buckets;
-    for (std::size_t row = 0; row < factor_data.rows.size(); ++row) {
-        const auto& observation = factor_data.rows[row];
-        const auto date = date_index.find(
-            {observation.date, by_group ? observation.group : std::string{}});
-        const auto quantile =
-            quantile_index.find(observation.quantile);
-        if (date == date_index.end() || quantile == quantile_index.end()) {
-            continue;
-        }
-        for (std::size_t label = 0; label < labels; ++label) {
-            if (std::isfinite(forwards[label][row])) {
-                buckets[{date->second, quantile->second, label}]
-                    .push_back(forwards[label][row]);
-            }
-        }
-    }
-    for (const auto& entry : buckets) {
-        const auto& [date, quantile, label] = entry.first;
-        const auto& values = entry.second;
-        if (values.empty()) {
-            continue;
-        }
-        const double mean =
-            std::accumulate(values.begin(), values.end(), 0.0) /
-            static_cast<double>(values.size());
-        const std::size_t position =
-            (date * quantile_count + quantile) * labels + label;
-        table.means[position] = mean;
-        if (values.size() > 1U) {
-            double variance = 0.0;
-            for (const double value : values) {
-                variance += (value - mean) * (value - mean);
-            }
-            variance /= static_cast<double>(values.size() - 1U);
-            table.standard_errors[position] =
-                std::sqrt(variance) /
-                std::sqrt(static_cast<double>(values.size()));
-        }
-    }
-    return table;
+    const auto saved_diag = compute_diagnostics;
+    auto views = detail::build_quantile_return_views(
+        factor_data, by_group, demeaned, group_adjust, false, true);
+    compute_diagnostics = saved_diag;
+    return std::move(views.by_date);
 }
 
 quantile_spread_result mean_return_spread(
@@ -1301,28 +1426,21 @@ factor_series_result quantile_turnover(
     if (period <= 0) {
         throw factor_data_error{"period must be a positive integer"};
     }
-    const auto dates = unique_dates(factor_data);
-    std::unordered_map<timestamp, std::size_t> date_index;
-    date_index.reserve(dates.size());
-    for (std::size_t index = 0; index < dates.size(); ++index) {
-        date_index.emplace(dates[index], index);
-    }
-    std::unordered_map<std::string, std::uint32_t> asset_ids;
-    asset_ids.reserve(factor_data.rows.size());
+    const auto d_idx = build_date_index(factor_data);
+    const auto& dates = d_idx.dates;
+    std::unordered_map<std::string_view, std::uint32_t> asset_ids;
+    asset_ids.reserve(256U);
     std::vector<std::vector<std::uint32_t>> names(dates.size());
-    for (const auto& row : factor_data.rows) {
+    for (std::size_t r = 0U; r < factor_data.rows.size(); ++r) {
+        const auto& row = factor_data.rows[r];
         if (row.quantile != quantile) {
             continue;
         }
-        const auto date = date_index.find(row.date);
-        if (date == date_index.end()) {
-            continue;
-        }
-        const auto [entry, inserted] =
-            asset_ids.try_emplace(row.asset,
-                                  static_cast<std::uint32_t>(asset_ids.size()));
+        const auto [entry, inserted] = asset_ids.try_emplace(
+            std::string_view{row.asset},
+            static_cast<std::uint32_t>(asset_ids.size()));
         static_cast<void>(inserted);
-        names[date->second].push_back(entry->second);
+        names[d_idx.row_date_id[r]].push_back(entry->second);
     }
     for (auto& date_names : names) {
         std::sort(date_names.begin(), date_names.end());
@@ -1361,83 +1479,8 @@ factor_series_result quantile_turnover(
 
 factor_series_result factor_rank_autocorrelation(
     const prepared_factor_data& factor_data, const int period) {
-    if (period <= 0) {
-        throw factor_data_error{"period must be a positive integer"};
-    }
-    const auto dates = unique_dates(factor_data);
-    factor_series_result result;
-    result.dates = dates;
-    result.values.assign(dates.size(), nan);
-    if (dates.empty()) {
-        return result;
-    }
-    std::unordered_map<timestamp, std::size_t> date_index;
-    date_index.reserve(dates.size());
-    for (std::size_t index = 0; index < dates.size(); ++index) {
-        date_index.emplace(dates[index], index);
-    }
-    std::unordered_map<std::string, std::uint32_t> asset_ids;
-    asset_ids.reserve(factor_data.rows.size());
-    std::vector<std::vector<std::size_t>> rows_by_date(dates.size());
-    for (std::size_t row_index = 0; row_index < factor_data.rows.size();
-         ++row_index) {
-        const auto& row = factor_data.rows[row_index];
-        if (!std::isfinite(row.factor)) {
-            continue;
-        }
-        const auto date = date_index.find(row.date);
-        if (date == date_index.end()) {
-            continue;
-        }
-        const auto [entry, inserted] = asset_ids.try_emplace(
-            row.asset, static_cast<std::uint32_t>(asset_ids.size()));
-        static_cast<void>(inserted);
-        rows_by_date[date->second].push_back(row_index);
-    }
-    const auto width = asset_ids.size();
-    std::vector<double> ranks(dates.size() * width, nan);
-    std::vector<std::vector<std::uint32_t>> ids_by_date(dates.size());
-    std::vector<double> values;
-    std::vector<std::uint32_t> ids;
-    for (std::size_t date_position = 0; date_position < dates.size();
-         ++date_position) {
-        values.clear();
-        ids.clear();
-        for (const auto row_index : rows_by_date[date_position]) {
-            const auto& row = factor_data.rows[row_index];
-            const auto id = asset_ids.find(row.asset);
-            values.push_back(row.factor);
-            ids.push_back(id->second);
-        }
-        if (values.empty()) {
-            continue;
-        }
-        const auto ranked = average_ranks(values);
-        for (std::size_t index = 0; index < ids.size(); ++index) {
-            ranks[date_position * width + ids[index]] = ranked[index];
-        }
-        ids_by_date[date_position] = ids;
-    }
-    std::vector<double> left;
-    std::vector<double> right;
-    for (std::size_t position = static_cast<std::size_t>(period);
-         position < dates.size(); ++position) {
-        left.clear();
-        right.clear();
-        const auto previous_position =
-            position - static_cast<std::size_t>(period);
-        for (const auto id : ids_by_date[position]) {
-            const auto previous =
-                ranks[previous_position * width + id];
-            if (!std::isfinite(previous)) {
-                continue;
-            }
-            left.push_back(ranks[position * width + id]);
-            right.push_back(previous);
-        }
-        result.values[position] = pearson(left, right);
-    }
-    return result;
+    auto many = detail::factor_rank_autocorrelation_many(factor_data, {period});
+    return std::move(many.front());
 }
 
 double ic_mean(const std::span<const double> values) {
@@ -1781,15 +1824,34 @@ fama_macbeth_result fama_macbeth(const dataframe& returns,
         throw factor_data_error{
             "newey-west covariance requires chronological returns index"};
     }
-    std::map<timestamp, std::size_t> exposure_rows;
+
+    // Hoist column pointers outside the date loop!
+    std::vector<const std::vector<double>*> ret_cols;
+    std::vector<const std::vector<double>*> exp_cols;
+    ret_cols.reserve(assets.size());
+    exp_cols.reserve(assets.size());
+    for (const auto& asset : assets) {
+        ret_cols.push_back(&returns.get_column<double>(asset.c_str()));
+        exp_cols.push_back(&exposures.get_column<double>(asset.c_str()));
+    }
+
+    std::unordered_map<timestamp, std::size_t> exposure_rows;
+    exposure_rows.reserve(exposures.get_index().size());
     for (std::size_t row = 0; row < exposures.get_index().size(); ++row) {
-        exposure_rows[exposures.get_index()[row]] = row;
+        exposure_rows.emplace(exposures.get_index()[row], row);
     }
     const bool static_exposure = exposures.get_index().size() == 1U;
 
     std::vector<double> slopes;
     std::vector<double> intercepts;
     const auto& return_index = returns.get_index();
+    slopes.reserve(return_index.size());
+    intercepts.reserve(return_index.size());
+    std::vector<double> y_values;
+    std::vector<double> x_values;
+    y_values.reserve(assets.size());
+    x_values.reserve(assets.size());
+
     for (std::size_t position = 0; position < return_index.size();
          ++position) {
         const timestamp date = return_index[position];
@@ -1801,13 +1863,11 @@ fama_macbeth_result fama_macbeth(const dataframe& returns,
             }
             exposure_row = found->second;
         }
-        std::vector<double> y_values;
-        std::vector<double> x_values;
-        for (const auto& asset : assets) {
-            const auto& y = returns.get_column<double>(asset.c_str());
-            const auto& x = exposures.get_column<double>(asset.c_str());
-            const double y_value = y[position];
-            const double x_value = x[exposure_row];
+        y_values.clear();
+        x_values.clear();
+        for (std::size_t a = 0U; a < assets.size(); ++a) {
+            const double y_value = (*ret_cols[a])[position];
+            const double x_value = (*exp_cols[a])[exposure_row];
             if (std::isfinite(y_value) && std::isfinite(x_value)) {
                 y_values.push_back(y_value);
                 x_values.push_back(x_value);
@@ -1854,7 +1914,6 @@ fama_macbeth_result fama_macbeth(const dataframe& returns,
     result.exposure = make_estimate(slopes, use_newey_west, newey_west_lags);
     return result;
 }
-
 
 namespace {
 
@@ -2081,7 +2140,8 @@ std::vector<factor_series_result> factor_rank_autocorrelation_many(
             throw factor_data_error{"period must be a positive integer"};
         }
     }
-    const auto dates = unique_dates(factor_data);
+    const auto d_idx = build_date_index(factor_data);
+    const auto& dates = d_idx.dates;
     std::vector<factor_series_result> results;
     results.reserve(lags.size());
     for (const int lag : lags) {
@@ -2094,62 +2154,72 @@ std::vector<factor_series_result> factor_rank_autocorrelation_many(
     if (dates.empty() || factor_data.rows.empty()) {
         return results;
     }
-    std::unordered_map<timestamp, std::size_t> date_index;
-    date_index.reserve(dates.size());
-    for (std::size_t index = 0; index < dates.size(); ++index) {
-        date_index.emplace(dates[index], index);
-    }
-    std::unordered_map<std::string, std::uint32_t> asset_ids;
-    asset_ids.reserve(factor_data.rows.size());
-    std::vector<std::vector<std::size_t>> rows_by_date(dates.size());
-    for (std::size_t row_index = 0; row_index < factor_data.rows.size();
-         ++row_index) {
-        const auto& row = factor_data.rows[row_index];
+
+    const std::size_t D = dates.size();
+    std::unordered_map<std::string_view, std::uint32_t> asset_ids;
+    asset_ids.reserve(256U);
+    std::vector<std::uint32_t> date_offsets(D + 1U, 0U);
+    std::vector<std::uint32_t> row_aid(factor_data.rows.size(), 0U);
+    for (std::size_t r = 0U; r < factor_data.rows.size(); ++r) {
+        const auto& row = factor_data.rows[r];
         if (!std::isfinite(row.factor)) {
             continue;
         }
-        const auto date = date_index.find(row.date);
-        if (date == date_index.end()) {
-            continue;
-        }
-        asset_ids.try_emplace(row.asset,
-                              static_cast<std::uint32_t>(asset_ids.size()));
-        rows_by_date[date->second].push_back(row_index);
+        const auto [it, inserted] = asset_ids.try_emplace(
+            std::string_view{row.asset},
+            static_cast<std::uint32_t>(asset_ids.size()));
+        static_cast<void>(inserted);
+        row_aid[r] = it->second;
+        ++date_offsets[d_idx.row_date_id[r] + 1U];
     }
-    const auto width = asset_ids.size();
-    std::vector<double> ranks(dates.size() * width, nan);
-    std::vector<std::vector<std::uint32_t>> ids_by_date(dates.size());
-    std::vector<double> values;
-    std::vector<std::uint32_t> ids;
-    for (std::size_t date = 0; date < dates.size(); ++date) {
-        values.clear();
-        ids.clear();
-        for (const auto row_index : rows_by_date[date]) {
-            const auto& row = factor_data.rows[row_index];
-            const auto id = asset_ids.find(row.asset);
-            values.push_back(row.factor);
-            ids.push_back(id->second);
-        }
-        if (values.empty()) {
+    for (std::size_t d = 0U; d < D; ++d) {
+        date_offsets[d + 1U] += date_offsets[d];
+    }
+    const std::size_t total_finite = date_offsets[D];
+    std::vector<std::uint32_t> csr_aids(total_finite);
+    std::vector<double> csr_vals(total_finite);
+    auto cursor = date_offsets;
+    for (std::size_t r = 0U; r < factor_data.rows.size(); ++r) {
+        const auto& row = factor_data.rows[r];
+        if (!std::isfinite(row.factor)) {
             continue;
         }
-        const auto ranked = average_ranks(values);
-        for (std::size_t index = 0; index < ids.size(); ++index) {
-            ranks[date * width + ids[index]] = ranked[index];
+        const std::uint32_t pos = cursor[d_idx.row_date_id[r]]++;
+        csr_aids[pos] = row_aid[r];
+        csr_vals[pos] = row.factor;
+    }
+
+    const auto width = asset_ids.size();
+    std::vector<double> ranks(D * width, nan);
+    std::vector<std::size_t> order_buf;
+    std::vector<double> rank_buf;
+
+    for (std::size_t date = 0U; date < D; ++date) {
+        const std::uint32_t beg = date_offsets[date];
+        const std::uint32_t end = date_offsets[date + 1U];
+        if (beg == end) {
+            continue;
         }
-        ids_by_date[date] = ids;
+        average_ranks_into(
+            std::span<const double>{csr_vals.data() + beg, end - beg},
+            order_buf, rank_buf);
+        for (std::uint32_t pos = beg; pos < end; ++pos) {
+            ranks[date * width + csr_aids[pos]] = rank_buf[pos - beg];
+        }
     }
     std::vector<double> left;
     std::vector<double> right;
     for (std::size_t lag_index = 0; lag_index < lags.size(); ++lag_index) {
         const auto lag = static_cast<std::size_t>(lags[lag_index]);
         auto& result = results[lag_index];
-        for (std::size_t position = lag; position < dates.size();
-             ++position) {
+        for (std::size_t position = lag; position < D; ++position) {
             left.clear();
             right.clear();
             const auto previous = position - lag;
-            for (const auto id : ids_by_date[position]) {
+            const std::uint32_t beg = date_offsets[position];
+            const std::uint32_t end = date_offsets[position + 1U];
+            for (std::uint32_t pos = beg; pos < end; ++pos) {
+                const auto id = csr_aids[pos];
                 const auto previous_rank = ranks[previous * width + id];
                 if (!std::isfinite(previous_rank)) {
                     continue;
@@ -2163,85 +2233,157 @@ std::vector<factor_series_result> factor_rank_autocorrelation_many(
     return results;
 }
 
-std::vector<factor_series_result> quantile_turnover_many(
+std::vector<factor_series_result> quantile_turnover_all_lags(
     const prepared_factor_data& factor_data, const std::vector<int>& quantiles,
-    const int period) {
-    if (period <= 0) {
-        throw factor_data_error{"period must be a positive integer"};
+    const std::vector<int>& lags) {
+    for (const int period : lags) {
+        if (period <= 0) {
+            throw factor_data_error{"period must be a positive integer"};
+        }
     }
-    const auto dates = unique_dates(factor_data);
+    const auto d_idx = build_date_index(factor_data);
+    const auto& dates = d_idx.dates;
+    const std::size_t D = dates.size();
+    const std::size_t Q = quantiles.size();
+    const std::size_t L = lags.size();
     std::vector<factor_series_result> results;
-    results.reserve(quantiles.size());
-    for (const int quantile : quantiles) {
-        static_cast<void>(quantile);
-        factor_series_result result;
-        result.dates = dates;
-        result.values.assign(dates.size(), nan);
-        results.push_back(std::move(result));
+    results.reserve(L * Q);
+    for (std::size_t l = 0U; l < L; ++l) {
+        for (std::size_t q = 0U; q < Q; ++q) {
+            factor_series_result result;
+            result.dates = dates;
+            result.values.assign(D, nan);
+            results.push_back(std::move(result));
+        }
     }
-    if (dates.empty() || quantiles.empty() || factor_data.rows.empty()) {
+    if (D == 0U || Q == 0U || L == 0U || factor_data.rows.empty()) {
         return results;
     }
-    std::unordered_map<timestamp, std::size_t> date_index;
-    date_index.reserve(dates.size());
-    for (std::size_t index = 0; index < dates.size(); ++index) {
-        date_index.emplace(dates[index], index);
+
+    int min_q = quantiles.front();
+    int max_q = quantiles.front();
+    for (const int q : quantiles) {
+        min_q = std::min(min_q, q);
+        max_q = std::max(max_q, q);
     }
+    const bool dense_q =
+        static_cast<long long>(max_q) - static_cast<long long>(min_q) <= 64LL;
+    std::vector<int> q_lut;
     std::unordered_map<int, std::size_t> quantile_index;
-    quantile_index.reserve(quantiles.size());
-    for (std::size_t index = 0; index < quantiles.size(); ++index) {
-        quantile_index.emplace(quantiles[index], index);
+    if (dense_q) {
+        q_lut.assign(static_cast<std::size_t>(static_cast<long long>(max_q) -
+                                              static_cast<long long>(min_q) +
+                                              1LL),
+                     -1);
+        for (std::size_t idx = 0U; idx < Q; ++idx) {
+            q_lut[static_cast<std::size_t>(
+                static_cast<long long>(quantiles[idx]) -
+                static_cast<long long>(min_q))] = static_cast<int>(idx);
+        }
+    } else {
+        quantile_index.reserve(Q);
+        for (std::size_t index = 0; index < Q; ++index) {
+            quantile_index.emplace(quantiles[index], index);
+        }
     }
-    std::unordered_map<std::string, std::uint32_t> asset_ids;
-    asset_ids.reserve(factor_data.rows.size());
-    std::vector<std::vector<std::vector<std::uint32_t>>> names(
-        quantiles.size(), std::vector<std::vector<std::uint32_t>>(dates.size()));
-    for (const auto& row : factor_data.rows) {
-        const auto quantile = quantile_index.find(row.quantile);
-        const auto date = date_index.find(row.date);
-        if (quantile == quantile_index.end() || date == date_index.end()) {
+
+    const std::size_t cells = Q * D;
+    std::vector<std::uint32_t> offsets(cells + 1U, 0U);
+    std::unordered_map<std::string_view, std::uint32_t> asset_ids;
+    asset_ids.reserve(256U);
+    std::vector<std::uint32_t> row_aid(factor_data.rows.size(), 0U);
+    std::vector<std::int32_t> row_cell(factor_data.rows.size(), -1);
+
+    for (std::size_t r = 0U; r < factor_data.rows.size(); ++r) {
+        const auto& row = factor_data.rows[r];
+        int q_slot = -1;
+        if (dense_q) {
+            if (row.quantile >= min_q && row.quantile <= max_q) {
+                q_slot = q_lut[static_cast<std::size_t>(
+                    static_cast<long long>(row.quantile) -
+                    static_cast<long long>(min_q))];
+            }
+        } else {
+            const auto it = quantile_index.find(row.quantile);
+            if (it != quantile_index.end()) {
+                q_slot = static_cast<int>(it->second);
+            }
+        }
+        if (q_slot < 0) {
             continue;
         }
         const auto [asset, inserted] = asset_ids.try_emplace(
-            row.asset, static_cast<std::uint32_t>(asset_ids.size()));
+            std::string_view{row.asset},
+            static_cast<std::uint32_t>(asset_ids.size()));
         static_cast<void>(inserted);
-        names[quantile->second][date->second].push_back(asset->second);
+        row_aid[r] = asset->second;
+        const std::size_t cell =
+            static_cast<std::size_t>(q_slot) * D + d_idx.row_date_id[r];
+        row_cell[r] = static_cast<std::int32_t>(cell);
+        ++offsets[cell + 1U];
     }
-    for (auto& quantile_names : names) {
-        for (auto& date_names : quantile_names) {
-            std::sort(date_names.begin(), date_names.end());
+    for (std::size_t c = 0U; c < cells; ++c) {
+        offsets[c + 1U] += offsets[c];
+    }
+    std::vector<std::uint32_t> names_flat(offsets[cells]);
+    auto cursor = offsets;
+    for (std::size_t r = 0U; r < factor_data.rows.size(); ++r) {
+        if (row_cell[r] < 0) {
+            continue;
         }
+        names_flat[cursor[static_cast<std::size_t>(row_cell[r])]++] =
+            row_aid[r];
     }
-    for (std::size_t quantile = 0; quantile < quantiles.size(); ++quantile) {
-        auto& values = results[quantile].values;
-        for (std::size_t position = static_cast<std::size_t>(period);
-             position < dates.size(); ++position) {
-            const auto& current = names[quantile][position];
-            if (current.empty()) {
-                continue;
-            }
-            const auto& previous =
-                names[quantile][position - static_cast<std::size_t>(period)];
-            std::size_t left = 0U;
-            std::size_t right = 0U;
-            std::size_t common = 0U;
-            while (left < current.size() && right < previous.size()) {
-                if (current[left] < previous[right]) {
-                    ++left;
-                } else if (previous[right] < current[left]) {
-                    ++right;
-                } else {
-                    ++common;
-                    ++left;
-                    ++right;
+    for (std::size_t c = 0U; c < cells; ++c) {
+        std::sort(names_flat.begin() + static_cast<std::ptrdiff_t>(offsets[c]),
+                  names_flat.begin() +
+                      static_cast<std::ptrdiff_t>(offsets[c + 1U]));
+    }
+
+    for (std::size_t l_idx = 0U; l_idx < L; ++l_idx) {
+        const auto period = static_cast<std::size_t>(lags[l_idx]);
+        for (std::size_t q = 0U; q < Q; ++q) {
+            auto& values = results[l_idx * Q + q].values;
+            const std::size_t q_base = q * D;
+            for (std::size_t position = period; position < D; ++position) {
+                const std::uint32_t cur_beg = offsets[q_base + position];
+                const std::uint32_t cur_end = offsets[q_base + position + 1U];
+                const std::size_t cur_len = cur_end - cur_beg;
+                if (cur_len == 0U) {
+                    continue;
                 }
+                const std::uint32_t prv_beg =
+                    offsets[q_base + position - period];
+                const std::uint32_t prv_end =
+                    offsets[q_base + position - period + 1U];
+                std::uint32_t left = cur_beg;
+                std::uint32_t right = prv_beg;
+                std::size_t common = 0U;
+                while (left < cur_end && right < prv_end) {
+                    const auto lv = names_flat[left];
+                    const auto rv = names_flat[right];
+                    if (lv < rv) {
+                        ++left;
+                    } else if (rv < lv) {
+                        ++right;
+                    } else {
+                        ++common;
+                        ++left;
+                        ++right;
+                    }
+                }
+                values[position] = static_cast<double>(cur_len - common) /
+                                   static_cast<double>(cur_len);
             }
-            values[position] =
-                static_cast<double>(current.size() - common) /
-                static_cast<double>(current.size());
         }
     }
     return results;
+}
+
+std::vector<factor_series_result> quantile_turnover_many(
+    const prepared_factor_data& factor_data, const std::vector<int>& quantiles,
+    const int period) {
+    return quantile_turnover_all_lags(factor_data, quantiles, {period});
 }
 
 }  // namespace detail
