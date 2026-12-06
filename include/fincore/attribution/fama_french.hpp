@@ -28,15 +28,30 @@ struct idiosyncratic_risk_result {
     double market_beta = 0.0;
 };
 
-/// Asset-specific volatility using the source's first-asset market beta.
+class FamaFrenchModel;
+
+/// Asset-specific volatility aligned with fincore v0.5.2.
 ///
-/// When ``market_beta`` is absent, the beta is fitted by OLS of the first
-/// asset's excess returns on the five Fama-French columns (MKT, SMB, HML,
-/// RMW, CMA) and then applied to every asset, matching the pinned routine.
+/// When ``market_beta`` is absent, each asset column is regressed on the five
+/// Fama-French columns (MKT, SMB, HML, RMW, CMA) after subtracting
+/// ``risk_free``, and its specific volatility is the population standard
+/// deviation of its regression residuals (``market_beta`` reports the first
+/// asset's fitted MKT loading). When an explicit ``market_beta`` is supplied,
+/// the single-beta variance decomposition against ``MKT`` is used.
 idiosyncratic_risk_result calculate_idiosyncratic_risk(
     const dataframe& returns, const dataframe& factor_data,
     std::optional<double> market_beta = std::nullopt,
     double risk_free = 0.0);
+
+/// Model-aware overload matching ``calculate_idiosyncratic_risk(returns,
+/// factor_data, model)`` in fincore v0.5.2.
+///
+/// If ``model`` has been fitted, residuals are computed against
+/// ``model.predict(factor_data)``; otherwise a fresh model with ``model``'s
+/// specification and ``risk_free_rate`` is fitted independently per asset.
+idiosyncratic_risk_result calculate_idiosyncratic_risk(
+    const dataframe& returns, const dataframe& factor_data,
+    const FamaFrenchModel& model);
 
 /// Result of the native OLS Fama-French fit.
 ///

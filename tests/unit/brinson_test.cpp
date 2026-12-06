@@ -120,12 +120,16 @@ TEST(Brinson, MatchesPythonBhbOracleAndPublicSummaryContract) {
     const auto cumulative = fincore::brinson_cumulative(
         fixture.portfolio_returns, fixture.benchmark_returns,
         fixture.portfolio_weights, fixture.benchmark_weights, sectors);
-    EXPECT_NEAR(cumulative.allocation, .005, 1.0e-12);
-    EXPECT_NEAR(cumulative.selection, .012, 1.0e-12);
-    EXPECT_NEAR(cumulative.interaction, .002, 1.0e-12);
-    EXPECT_NEAR(cumulative.total, .019, 1.0e-12);
+    EXPECT_NEAR(cumulative.allocation, .005117500858453626, 1.0e-12);
+    EXPECT_NEAR(cumulative.selection, .012267008584536304, 1.0e-12);
+    EXPECT_NEAR(cumulative.interaction, .002069490557010069, 1.0e-12);
+    EXPECT_NEAR(cumulative.total, .019454, 1.0e-12);
     EXPECT_NEAR(cumulative.portfolio_cumulative, .080098, 1.0e-12);
     EXPECT_NEAR(cumulative.benchmark_cumulative, .06064400000000014, 1.0e-12);
+    EXPECT_NEAR(cumulative.total,
+                cumulative.portfolio_cumulative -
+                    cumulative.benchmark_cumulative,
+                1.0e-12);
 }
 
 TEST(Brinson, ValidatesSelectorsIndexesAndSelectedColumns) {

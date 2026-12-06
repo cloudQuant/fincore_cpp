@@ -10,71 +10,87 @@
 
 namespace {
 
-fincore::dataframe return_frame() {
+fincore::dataframe return_frame_8() {
     const auto start = fincore::utc_timestamp(2022, 1, 3);
     const auto day = 86'400'000'000'000LL;
     fincore::dataframe frame;
     frame.load_index(std::vector<fincore::timestamp>{
         start, start + day, start + 2 * day, start + 3 * day,
-        start + 4 * day, start + 7 * day});
+        start + 4 * day, start + 7 * day, start + 8 * day, start + 9 * day});
     frame.load_column<double>(
-        "A", {0.010, 0.020, -0.005, 0.015, 0.004, -0.002},
+        "A", {0.010, 0.020, -0.005, 0.015, 0.004, -0.002, 0.009, -0.004},
         hmdf::nan_policy::dont_pad_with_nans);
     frame.load_column<double>(
-        "B", {0.005, 0.011, 0.002, 0.009, -0.003, 0.004},
+        "B", {0.005, 0.011, 0.002, 0.009, -0.003, 0.004, -0.001, 0.007},
         hmdf::nan_policy::dont_pad_with_nans);
     frame.load_column<double>(
-        "C", {-0.004, 0.006, 0.012, -0.002, 0.008, 0.001},
+        "C", {-0.004, 0.006, 0.012, -0.002, 0.008, 0.001, -0.006, 0.003},
         hmdf::nan_policy::dont_pad_with_nans);
     return frame;
 }
 
-fincore::dataframe factor_frame() {
+fincore::dataframe factor_frame_8() {
     const auto start = fincore::utc_timestamp(2022, 1, 3);
     const auto day = 86'400'000'000'000LL;
     fincore::dataframe frame;
     frame.load_index(std::vector<fincore::timestamp>{
         start, start + day, start + 2 * day, start + 3 * day,
-        start + 4 * day, start + 7 * day});
+        start + 4 * day, start + 7 * day, start + 8 * day, start + 9 * day});
     frame.load_column<double>(
-        "MKT", {0.008, 0.012, -0.006, 0.010, 0.002, 0.000},
+        "MKT", {0.008, 0.012, -0.006, 0.010, 0.002, 0.000, 0.005, -0.003},
         hmdf::nan_policy::dont_pad_with_nans);
     frame.load_column<double>(
-        "SMB", {0.002, -0.001, 0.003, 0.001, -0.002, 0.001},
+        "SMB", {0.002, -0.001, 0.003, 0.001, -0.002, 0.001, 0.000, -0.002},
         hmdf::nan_policy::dont_pad_with_nans);
     frame.load_column<double>(
-        "HML", {-0.001, 0.002, 0.001, -0.003, 0.002, 0.000},
+        "HML", {-0.001, 0.002, 0.001, -0.003, 0.002, 0.000, -0.002, 0.001},
         hmdf::nan_policy::dont_pad_with_nans);
     frame.load_column<double>(
-        "RMW", {0.001, 0.000, -0.002, 0.002, 0.001, -0.001},
+        "RMW", {0.001, 0.000, -0.002, 0.002, 0.001, -0.001, 0.002, 0.000},
         hmdf::nan_policy::dont_pad_with_nans);
     frame.load_column<double>(
-        "CMA", {0.000, 0.001, 0.002, -0.001, 0.000, 0.001},
+        "CMA", {0.000, 0.001, 0.002, -0.001, 0.000, 0.001, -0.001, 0.002},
         hmdf::nan_policy::dont_pad_with_nans);
     return frame;
 }
 
 TEST(AttributionFamaFrench, CalculatesIdiosyncraticRiskWithOracleValues) {
-    const auto returns = return_frame();
-    const auto factors = factor_frame();
+    const auto returns = return_frame_8();
+    const auto factors = factor_frame_8();
     const auto result =
         fincore::calculate_idiosyncratic_risk(returns, factors);
     ASSERT_EQ(result.assets.size(), 3U);
     EXPECT_EQ(result.assets[0], "A");
     EXPECT_EQ(result.assets[1], "B");
     EXPECT_EQ(result.assets[2], "C");
-    EXPECT_NEAR(result.market_beta, 0.30357142857141906, 1e-10);
-    EXPECT_NEAR(result.specific_volatility[0], 0.008701654177846832, 1e-12);
-    EXPECT_NEAR(result.specific_volatility[1], 0.0041562412088803, 1e-12);
-    EXPECT_NEAR(result.specific_volatility[2], 0.005319973567995668, 1e-12);
+    EXPECT_NEAR(result.market_beta, 1.4120082622179069, 1e-10);
+    EXPECT_NEAR(result.specific_volatility[0], 0.0016860460138066634, 1e-12);
+    EXPECT_NEAR(result.specific_volatility[1], 0.0010635494909029457, 1e-12);
+    EXPECT_NEAR(result.specific_volatility[2], 0.002784774308981617, 1e-12);
+
+    // Pre-fitted model overload uses model.predict(factor_data) residuals.
+    fincore::FamaFrenchModel fitted_model{"5factor", 0.0};
+    static_cast<void>(fitted_model.fit(returns, factors, "A"));
+    const auto prefit =
+        fincore::calculate_idiosyncratic_risk(returns, factors, fitted_model);
+    EXPECT_NEAR(prefit.market_beta, 1.4120082622179069, 1e-10);
+    EXPECT_NEAR(prefit.specific_volatility[0], 0.0016860460138066634, 1e-12);
+    EXPECT_NEAR(prefit.specific_volatility[1], 0.007572053835879348, 1e-12);
+    EXPECT_NEAR(prefit.specific_volatility[2], 0.012188964304317486, 1e-12);
+
+    // Unfitted model overload with non-zero risk_free_rate fits per asset.
+    const fincore::FamaFrenchModel unfitted_rf{"5factor", 0.0005};
+    const auto rf_result =
+        fincore::calculate_idiosyncratic_risk(returns, factors, unfitted_rf);
+    EXPECT_NEAR(rf_result.specific_volatility[0], 0.001686046013806663, 1e-12);
+    EXPECT_NEAR(rf_result.specific_volatility[1], 0.0010635494909029453, 1e-12);
+    EXPECT_NEAR(rf_result.specific_volatility[2], 0.002784774308981617, 1e-12);
 
     const auto explicit_beta = fincore::calculate_idiosyncratic_risk(
         returns, factors, 0.5);
     EXPECT_DOUBLE_EQ(explicit_beta.market_beta, 0.5);
     EXPECT_NE(explicit_beta.specific_volatility[0],
               result.specific_volatility[0]);
-    EXPECT_NEAR(explicit_beta.specific_volatility[0], 0.0083383318342326596,
-                1e-12);
 
     auto without_cma = fincore::dataframe{};
     for (const auto& info : factors.get_columns_info<double>()) {

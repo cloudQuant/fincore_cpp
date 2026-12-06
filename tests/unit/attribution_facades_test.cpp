@@ -224,6 +224,38 @@ TEST(AttributionFacades, FamaFrenchModelFitsPredictsAndAttributes) {
         model.get_factor_exposures(returns, factors, std::size_t{3U});
     ASSERT_EQ(exposures.get_columns_info<double>().size(), 4U);
 
+    // Non-zero risk_free_rate subtracts rf before OLS and reconciles cleanly.
+    fincore::FamaFrenchModel rf_model{"3factor", 0.001};
+    const auto rf_fit = rf_model.fit(returns, factors, "returns");
+    EXPECT_NEAR(rf_fit.alpha, -0.0008532552531859884, 1e-12);
+    EXPECT_NEAR(rf_fit.r_squared, 0.9613996821601531, 1e-12);
+    EXPECT_NEAR(rf_fit.betas.at("MKT"), 1.493282810885291, 1e-12);
+    EXPECT_NEAR(rf_fit.betas.at("SMB"), 0.37909059593523886, 1e-12);
+    EXPECT_NEAR(rf_fit.betas.at("HML"), 0.7778160523596274, 1e-12);
+    const auto rf_decomp = rf_model.attribution_decomposition(returns, factors);
+    EXPECT_NEAR(rf_decomp.at("common_return"), 0.006, 1e-12);
+    EXPECT_NEAR(rf_decomp.at("unexplained"), 0.0, 1e-12);
+    const auto rf_exposures =
+        rf_model.get_factor_exposures(returns, factors, std::size_t{5U});
+    EXPECT_NEAR(rf_exposures.get_column<double>("alpha")[4],
+                0.00041550925925979847, 1e-12);
+    EXPECT_NEAR(rf_exposures.get_column<double>("alpha")[5],
+                -0.0012357723577231358, 1e-12);
+
+    // BrinsonAttribution index/column alignment & empty-frame validation.
+    const fincore::BrinsonAttribution align_facade;
+    const auto base_ret = make_frame(
+        {100LL, 200LL}, {"tech", "health"}, {{.10, .03}, {.05, -.01}});
+    const auto superset_bench = make_frame(
+        {50LL, 200LL, 100LL}, {"health", "tech"},
+        {{.01, -.01, .05}, {.02, .03, .10}});
+    const auto aligned_calc =
+        align_facade.calculate(base_ret, superset_bench, std::nullopt, "brinson");
+    EXPECT_NEAR(aligned_calc.get_column<double>("total")[0], 0.0, 1e-12);
+    EXPECT_NEAR(aligned_calc.get_column<double>("total")[1], 0.0, 1e-12);
+    EXPECT_THROW(static_cast<void>(align_facade.calculate(fincore::dataframe{})),
+                 fincore::fincore_error);
+
     fincore::FamaFrenchModelPatch patch{"4factor_mom"};
     EXPECT_EQ(patch.model_type(), "4factor_mom");
     EXPECT_EQ(patch.factors().size(), 4U);
