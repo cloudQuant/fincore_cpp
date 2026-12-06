@@ -179,4 +179,71 @@ TEST(ReportXlsx, RejectsMalformedValues) {
     EXPECT_THROW(fincore::render_xlsx(document), fincore::input_error);
 }
 
+TEST(ReportXlsx,
+     DeduplicatesLongAndUtf8SheetNamesAndNeutralizesSpreadsheetFormulas) {
+    fincore::report_document document;
+    document.domain = "security";
+    document.title = "XLSX Hardening";
+
+    fincore::report_section first_long;
+    first_long.key = "thirty_one_character_prefix_section_alpha";
+    fincore::report_metric formula_metric;
+    formula_metric.key = "=cmd|' /C calc'!A0";
+    formula_metric.label = "  +SUM(1,2)";
+    formula_metric.text = "@HYPERLINK(\"https://evil.example\")";
+    formula_metric.unit = "-unit";
+    first_long.metrics = {formula_metric};
+
+    fincore::report_table formula_table;
+    formula_table.key = "\t=TABLE()";
+    formula_table.title = "\r-TITLE";
+    formula_table.columns = {"=COL", "safe_num"};
+    formula_table.rows = {{fincore::report_cell::text_cell("=SUM(1,2)"),
+                           fincore::report_cell::number_cell(-12.5)}};
+    first_long.tables = {formula_table};
+
+    fincore::report_section second_long;
+    second_long.key = "thirty_one_character_prefix_section_beta";
+
+    fincore::report_section third_case_dup;
+    third_case_dup.key = "THIRTY_ONE_CHARACTER_PREFIX_SECTION_GAMMA";
+
+    fincore::report_section cjk_one;
+    cjk_one.key =
+        "中文多字节工作表名称截断边界测试一二三四五六七八九十甲乙丙丁戊己庚辛壬癸";
+    fincore::report_section cjk_two;
+    cjk_two.key =
+        "中文多字节工作表名称截断边界测试一二三四五六七八九十甲乙丙丁戊己庚辛壬癸";
+
+    fincore::report_section apostrophes_only;
+    apostrophes_only.key = "'''";
+
+    document.sections = {first_long, second_long, third_case_dup,
+                         cjk_one,    cjk_two,     apostrophes_only};
+
+    const std::string workbook = fincore::render_xlsx(document);
+    EXPECT_NE(workbook.find("name=\"thirty_one_character_prefix_sec\""),
+              std::string::npos);
+    EXPECT_NE(workbook.find("name=\"thirty_one_character_prefix_s_2\""),
+              std::string::npos);
+    EXPECT_NE(workbook.find("name=\"THIRTY_ONE_CHARACTER_PREFIX_S_3\""),
+              std::string::npos);
+    EXPECT_NE(
+        workbook.find(
+            "name=\"中文多字节工作表名称截断边界测试一二三四五六七八九十甲乙丙丁戊\""),
+        std::string::npos);
+    EXPECT_NE(
+        workbook.find(
+            "name=\"中文多字节工作表名称截断边界测试一二三四五六七八九十甲乙丙_2\""),
+        std::string::npos);
+    EXPECT_NE(workbook.find("name=\"sheet\""), std::string::npos);
+
+    EXPECT_NE(workbook.find("&apos;=SUM(1,2)"), std::string::npos);
+    EXPECT_NE(workbook.find("&apos;=cmd|"), std::string::npos);
+    EXPECT_NE(workbook.find("&apos;  +SUM(1,2)"), std::string::npos);
+    EXPECT_NE(workbook.find("&apos;@HYPERLINK"), std::string::npos);
+    EXPECT_NE(workbook.find("&apos;-unit"), std::string::npos);
+    EXPECT_NE(workbook.find("<v>-12.5</v>"), std::string::npos);
+}
+
 }  // namespace

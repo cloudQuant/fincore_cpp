@@ -639,6 +639,54 @@ std::string script_safe_json_string(const std::string_view value) {
   return safe;
 }
 
+bool starts_with_ascii_case_insensitive(const std::string_view text,
+                                        const std::size_t offset,
+                                        const std::string_view pattern) {
+  if (offset + pattern.size() > text.size()) {
+    return false;
+  }
+  for (std::size_t index = 0U; index < pattern.size(); ++index) {
+    const auto ch = static_cast<unsigned char>(text[offset + index]);
+    const auto lower =
+        (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a')
+                                 : static_cast<char>(ch);
+    if (lower != pattern[index]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::string escape_inline_style(const std::string_view css) {
+  std::string output;
+  output.reserve(css.size());
+  for (std::size_t index = 0U; index < css.size();) {
+    if (starts_with_ascii_case_insensitive(css, index, "</style")) {
+      output += "\\3c /style";
+      index += 7U;
+    } else {
+      output.push_back(css[index]);
+      ++index;
+    }
+  }
+  return output;
+}
+
+std::string escape_inline_script(const std::string_view script) {
+  std::string output;
+  output.reserve(script.size());
+  for (std::size_t index = 0U; index < script.size();) {
+    if (starts_with_ascii_case_insensitive(script, index, "</script")) {
+      output += "<\\/script";
+      index += 8U;
+    } else {
+      output.push_back(script[index]);
+      ++index;
+    }
+  }
+  return output;
+}
+
 std::string echarts_series(const report_series &series,
                            const std::size_t chart_index, const labels &text,
                            const std::string &language, const bool factor) {
@@ -923,10 +971,10 @@ std::string render_html(const report_document &document,
       escape_html(title.english) + "\" data-zh=\"" +
       escape_html(title.chinese) + "\">" +
       escape_html(options.language == "zh" ? title.chinese : title.english) +
-      "</title>\n<style>" + std::string(style_sheet) + "</style>\n";
+      "</title>\n<style>" + escape_inline_style(style_sheet) + "</style>\n";
   if (options.chart_backend == report_chart_backend::echarts) {
-    output +=
-        "<script>\n" + std::string(detail::echarts_asset()) + "\n</script>\n";
+    output += "<script>\n" + escape_inline_script(detail::echarts_asset()) +
+              "\n</script>\n";
   }
   output +=
       "</head>\n<body class=\"lang-" + escape_html(options.language) + "\">\n";

@@ -27,10 +27,35 @@ struct sheet_definition {
     std::vector<std::vector<xlsx_cell>> rows;
 };
 
+std::string sanitize_excel_text(std::string value) {
+    if (value.empty()) {
+        return value;
+    }
+    const auto is_trigger = [](const char ch) noexcept {
+        return ch == '=' || ch == '+' || ch == '-' || ch == '@' ||
+               ch == '\t' || ch == '\r';
+    };
+    if (is_trigger(value.front())) {
+        value.insert(value.begin(), '\'');
+        return value;
+    }
+    std::size_t first_non_space = 0U;
+    while (first_non_space < value.size() && value[first_non_space] == ' ') {
+        ++first_non_space;
+    }
+    if (first_non_space < value.size()) {
+        const char ch = value[first_non_space];
+        if (ch == '=' || ch == '+' || ch == '-' || ch == '@') {
+            value.insert(value.begin(), '\'');
+        }
+    }
+    return value;
+}
+
 xlsx_cell text_cell(std::string value) {
     xlsx_cell cell;
     cell.type = xlsx_cell::kind::text;
-    cell.text = std::move(value);
+    cell.text = sanitize_excel_text(std::move(value));
     return cell;
 }
 
@@ -273,18 +298,140 @@ std::string build_zip(
     return output;
 }
 
-std::string sanitize_sheet_name(std::string name) {
-    for (char& character : name) {
-        if (character == '[' || character == ']' || character == ':' ||
-            character == '*' || character == '?' || character == '/' ||
-            character == '\\') {
-            character = '_';
+void trim_apostrophes(std::string& value) {
+    std::size_t start = 0U;
+    while (start < value.size() && value[start] == '\'') {
+        ++start;
+    }
+    std::size_t end = value.size();
+    while (end > start && value[end - 1U] == '\'') {
+        --end;
+    }
+    if (start != 0U || end != value.size()) {
+        value = value.substr(start, end - start);
+    }
+}
+
+std::string clean_sheet_base(const std::string_view raw,
+                             const std::string_view fallback) {
+    std::string cleaned;
+    cleaned.reserve(raw.size());
+    for (std::size_t index = 0U; index < raw.size();) {
+        const auto first = static_cast<unsigned char>(raw[index]);
+        std::size_t length = 0U;
+        std::uint32_t codepoint = 0U;
+        if (first < 0x80U) {
+            length = 1U;
+            codepoint = first;
+        } else if (first >= 0xC2U && first <= 0xDFU) {
+            length = 2U;
+            codepoint = first & 0x1FU;
+        } else if (first >= 0xE0U && first <= 0xEFU) {
+            length = 3U;
+            codepoint = first & 0x0FU;
+        } else if (first >= 0xF0U && first <= 0xF4U) {
+            length = 4U;
+            codepoint = first & 0x07U;
+        }
+        bool valid_sequence = length != 0U && length <= raw.size() - index;
+        for (std::size_t offset = 1U; valid_sequence && offset < length;
+             ++offset) {
+            const auto continuation =
+                static_cast<unsigned char>(raw[index + offset]);
+            valid_sequence = continuation >= 0x80U && continuation <= 0xBFU;
+            if (valid_sequence) {
+                codepoint = (codepoint << 6U) | (continuation & 0x3FU);
+            }
+        }
+        if ((length == 3U && codepoint < 0x800U) ||
+            (length == 4U && codepoint < 0x10000U) ||
+            (codepoint >= 0xD800U && codepoint <= 0xDFFFU) ||
+            codepoint > 0x10FFFFU) {
+            valid_sequence = false;
+        }
+        if (!valid_sequence) {
+            cleaned.push_back('_');
+            ++index;
+            continue;
+        }
+        if (codepoint < 0x20U || codepoint == '[' || codepoint == ']' ||
+            codepoint == ':' || codepoint == '*' || codepoint == '?' ||
+            codepoint == '/' || codepoint == '\\') {
+            cleaned.push_back('_');
+        } else {
+            cleaned.append(raw.substr(index, length));
+        }
+        index += length;
+    }
+    trim_apostrophes(cleaned);
+    return cleaned.empty() ? std::string{fallback} : cleaned;
+}
+
+std::string truncate_utf8_sheet_units(const std::string_view valid_utf8,
+                                      const std::size_t max_utf16_units) {
+    std::string truncated;
+    truncated.reserve(valid_utf8.size());
+    std::size_t used_units = 0U;
+    for (std::size_t index = 0U; index < valid_utf8.size();) {
+        const auto first = static_cast<unsigned char>(valid_utf8[index]);
+        const std::size_t byte_len =
+            first < 0x80U ? 1U : (first < 0xE0U ? 2U : (first < 0xF0U ? 3U : 4U));
+        const std::size_t utf16_units = byte_len == 4U ? 2U : 1U;
+        if (used_units + utf16_units > max_utf16_units ||
+            index + byte_len > valid_utf8.size()) {
+            break;
+        }
+        truncated.append(valid_utf8.substr(index, byte_len));
+        used_units += utf16_units;
+        index += byte_len;
+    }
+    while (!truncated.empty() && truncated.back() == '\'') {
+        truncated.pop_back();
+    }
+    return truncated;
+}
+
+std::string fold_sheet_name(const std::string_view name) {
+    std::string folded;
+    folded.reserve(name.size());
+    for (const unsigned char ch : name) {
+        folded.push_back((ch >= 'A' && ch <= 'Z')
+                             ? static_cast<char>(ch - 'A' + 'a')
+                             : static_cast<char>(ch));
+    }
+    return folded;
+}
+
+std::string sanitize_sheet_name(const std::string_view raw,
+                                const std::string_view fallback = "sheet") {
+    const std::string cleaned = clean_sheet_base(raw, fallback);
+    std::string candidate = truncate_utf8_sheet_units(cleaned, 31U);
+    return candidate.empty() ? std::string{fallback} : candidate;
+}
+
+std::string deduplicate_sheet_name(const std::string_view raw,
+                                   std::set<std::string>& used_folded) {
+    const std::string cleaned = clean_sheet_base(raw, "sheet");
+    std::string candidate = truncate_utf8_sheet_units(cleaned, 31U);
+    if (candidate.empty()) {
+        candidate = "sheet";
+    }
+    if (used_folded.insert(fold_sheet_name(candidate)).second) {
+        return candidate;
+    }
+    for (std::size_t suffix_index = 2U;; ++suffix_index) {
+        const std::string suffix = "_" + std::to_string(suffix_index);
+        const std::size_t prefix_budget =
+            suffix.size() < 31U ? 31U - suffix.size() : 0U;
+        std::string deduped =
+            truncate_utf8_sheet_units(cleaned, prefix_budget) + suffix;
+        if (deduped.size() > 31U && prefix_budget == 0U) {
+            deduped.erase(0U, deduped.size() - 31U);
+        }
+        if (used_folded.insert(fold_sheet_name(deduped)).second) {
+            return deduped;
         }
     }
-    if (name.size() > 31U) {
-        name.resize(31U);
-    }
-    return name.empty() ? "sheet" : name;
 }
 
 std::vector<sheet_definition> build_sheets(
@@ -293,14 +440,8 @@ std::vector<sheet_definition> build_sheets(
     std::set<std::string> used_names;
     for (const auto& section : document.sections) {
         sheet_definition sheet;
-        sheet.name = sanitize_sheet_name(options.sheet_prefix + section.key);
-        std::string candidate = sheet.name;
-        int suffix = 2;
-        while (!used_names.insert(candidate).second) {
-            candidate = sanitize_sheet_name(
-                sheet.name + "_" + std::to_string(suffix++));
-        }
-        sheet.name = candidate;
+        sheet.name =
+            deduplicate_sheet_name(options.sheet_prefix + section.key, used_names);
 
         sheet.rows.push_back({text_cell("metric"), text_cell("label"),
                               text_cell("value"), text_cell("unit")});
@@ -377,7 +518,8 @@ std::vector<sheet_definition> build_sheets(
         sheets.push_back({sanitize_sheet_name(
                               options.sheet_prefix.empty()
                                   ? "report"
-                                  : options.sheet_prefix),
+                                  : options.sheet_prefix,
+                              "report"),
                           {}});
     }
     return sheets;

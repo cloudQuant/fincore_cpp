@@ -110,6 +110,15 @@ TEST(HtmlReportBuilder, StatsTableFormatsValuesAndMissingness) {
     EXPECT_NE(html.find("<tr><th>&lt;missing&gt;</th><td "
                         "class=\"\">nan</td></tr>"),
               std::string::npos);
+
+    fincore::html_report_builder hostile_builder;
+    hostile_builder.add_stats_table({fincore::html_metric::text_metric(
+        "payload", "<script>alert('xss')</script>")});
+    const std::string safe_html = hostile_builder.build();
+    EXPECT_EQ(safe_html.find("<script>alert"), std::string::npos);
+    EXPECT_NE(safe_html.find(
+                  "&lt;script&gt;alert(&#x27;xss&#x27;)&lt;/script&gt;"),
+              std::string::npos);
 }
 
 TEST(HtmlReportBuilder, MetricCardsSelectKeysAndRenderNA) {

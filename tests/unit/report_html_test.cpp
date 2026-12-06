@@ -412,4 +412,19 @@ TEST(ReportHtml, EChartsChartIdentifiersRemainUniqueAcrossSections) {
   EXPECT_NE(html.find("id=\"fincore-chart-1\""), std::string::npos);
 }
 
+TEST(ReportHtml, EscapesUntrustedCellsMetadataAndScriptBreakouts) {
+  auto document = demo_document();
+  document.title = "</title><script>alert(1)</script>";
+  document.metadata["<script>k</script>"] = "<img src=x onerror=alert(2)>";
+  document.sections[0].notes.push_back("</section><script>alert(3)</script>");
+  document.sections[0].series[0].x_label = "</script><script>alert(4)</script>";
+  const fincore::report_html_options options{
+      "en", fincore::report_chart_backend::echarts};
+
+  const auto html = fincore::render_html(document, options);
+  EXPECT_EQ(html.find("<script>alert("), std::string::npos);
+  EXPECT_EQ(html.find("<img src=x"), std::string::npos);
+  EXPECT_NE(html.find("\\u003c/script\\u003e"), std::string::npos);
+}
+
 } // namespace

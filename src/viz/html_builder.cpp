@@ -81,7 +81,7 @@ std::string stats_value_text(const html_metric& metric) {
     }
     // Python prints str(value) for non-float values; an absent value in a
     // numeric Series is a NaN float and prints `nan`.
-    return metric.text.has_value() ? *metric.text : "nan";
+    return metric.text.has_value() ? escape_html(*metric.text) : "nan";
 }
 
 std::string metric_card_value(const html_metric& metric,
