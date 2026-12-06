@@ -229,7 +229,8 @@ std::map<timestamp, double> daily_portfolio_values(
     return result;
 }
 
-const numeric_column& required_cash_column(
+void validate_optional_cash_column(
+    const dataframe& positions,
     const std::vector<numeric_column>& columns,
     const std::string_view cash_column_name) {
     const std::string cash_name = checked_cash_column_name(cash_column_name);
@@ -237,10 +238,9 @@ const numeric_column& required_cash_column(
         columns, [&cash_name](const numeric_column& column) {
             return column.name == cash_name;
         });
-    if (cash == columns.end()) {
+    if (cash == columns.end() && positions.has_column(cash_name.c_str())) {
         throw input_error{"cash column must be a double position column"};
     }
-    return *cash;
 }
 
 double sum_skipping_nan(const std::vector<numeric_column>& columns,
@@ -272,10 +272,11 @@ double gross_book(const std::vector<numeric_column>& columns,
 }
 
 std::map<timestamp, double> actual_gross_book_denominators(
+    const dataframe& positions,
     const std::vector<timestamp>& days,
     const std::vector<numeric_column>& columns,
     const std::string_view cash_column_name) {
-    static_cast<void>(required_cash_column(columns, cash_column_name));
+    validate_optional_cash_column(positions, columns, cash_column_name);
 
     std::map<timestamp, double> result;
     double previous_gross = 0.0;
@@ -301,13 +302,15 @@ std::map<timestamp, double> portfolio_value_denominators(
 }
 
 std::map<timestamp, double> turnover_denominators(
+    const dataframe& positions,
     const std::vector<timestamp>& days,
     const std::vector<numeric_column>& columns,
     const turnover_denominator denominator,
     const std::string_view cash_column_name) {
     switch (denominator) {
     case turnover_denominator::actual_gross_book:
-        return actual_gross_book_denominators(days, columns, cash_column_name);
+        return actual_gross_book_denominators(positions, days, columns,
+                                              cash_column_name);
     case turnover_denominator::portfolio_value:
         return portfolio_value_denominators(days, columns);
     }
@@ -472,8 +475,8 @@ dataframe get_turnover(const dataframe& positions,
         transactions, amount_column_name, price_column_name);
     const auto columns = numeric_position_columns(positions);
     const auto days = normalized_position_days(positions);
-    const auto denominators =
-        turnover_denominators(days, columns, denominator, cash_column_name);
+    const auto denominators = turnover_denominators(
+        positions, days, columns, denominator, cash_column_name);
 
     std::map<timestamp, double> union_days;
     for (const auto& [day, ignored] : denominators) {

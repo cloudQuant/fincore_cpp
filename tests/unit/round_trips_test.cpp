@@ -494,6 +494,32 @@ TEST(RoundTrips, AddsClosingTransactionsAtFinalTimestamp) {
     EXPECT_DOUBLE_EQ(closed[3].price, 10.0);
     EXPECT_EQ(closed[0].symbol, "A");
     EXPECT_DOUBLE_EQ(closed[0].amount, 10.0);
+
+    // Optional cash column & zero-amount phantom FIFO lot regression (BUG-06).
+    fincore::dataframe cashless_positions;
+    cashless_positions.load_index(
+        std::vector<fincore::timestamp>{start, start + day});
+    cashless_positions.load_column<double>(
+        "A", {10.0, 100.0}, hmdf::nan_policy::dont_pad_with_nans);
+    const auto cashless_closed =
+        fincore::add_closing_transactions(cashless_positions, transactions);
+    ASSERT_EQ(cashless_closed.size(), 3U);
+    EXPECT_EQ(cashless_closed[2].symbol, "A");
+    EXPECT_DOUBLE_EQ(cashless_closed[2].amount, -10.0);
+    EXPECT_DOUBLE_EQ(cashless_closed[2].price, 10.0);
+}
+
+TEST(RoundTrips, SkipsZeroAmountFillsWithoutPhantomShortMerge) {
+    const auto zero_fill_short = fincore::extract_round_trips(transactions(
+        {at(0ns), at(hour), at(3 * hour)}, {"A", "A", "A"},
+        {0.0, -2.0, 2.0}, {15.0, 30.0, 20.0}));
+    ASSERT_EQ(zero_fill_short.get_index().size(), 1U);
+    EXPECT_EQ(zero_fill_short.get_column<fincore::timestamp>("open_dt")[0],
+              at(hour));
+    EXPECT_EQ(zero_fill_short.get_column<fincore::timestamp>("close_dt")[0],
+              at(3 * hour));
+    expect_double_values(zero_fill_short.get_column<double>("pnl"), {20.0});
+    EXPECT_EQ(zero_fill_short.get_column<bool>("long")[0], false);
 }
 
 TEST(RoundTrips, AggregatesLongShortStatistics) {

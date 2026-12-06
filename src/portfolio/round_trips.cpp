@@ -107,8 +107,18 @@ transaction_fields required_transaction_fields(
             require_double_column(transactions, names[2])};
 }
 
+int direction_sign(const double value) {
+    if (std::isnan(value)) {
+        return 2;
+    }
+    return (value > 0.0) - (value < 0.0);
+}
+
 bool same_direction(const double left, const double right) {
-    return (left > 0.0) == (right > 0.0);
+    if (std::isnan(left) || std::isnan(right)) {
+        return false;
+    }
+    return direction_sign(left) == direction_sign(right);
 }
 
 bool gap_exceeds(const timestamp earlier,
@@ -157,7 +167,10 @@ std::vector<transaction_block> consolidated_blocks(
         } while (end < rows.size() && rows[end].symbol == first.symbol &&
                  same_direction(rows[end - 1U].amount, rows[end].amount) &&
                  !gap_exceeds(rows[end - 1U].datetime, rows[end].datetime, max_delta));
-        blocks.push_back({first.symbol, amount, notional / amount, first.datetime});
+        const double vwap = amount == 0.0
+                                ? std::numeric_limits<double>::quiet_NaN()
+                                : notional / amount;
+        blocks.push_back({first.symbol, amount, vwap, first.datetime});
         position = end;
     }
     return blocks;
@@ -233,7 +246,8 @@ std::vector<round_trip> fifo_round_trips(
             current_symbol = block.symbol;
             has_symbol = true;
         }
-        if (block.price < 0.0) {
+        if (std::isnan(block.amount) || block.amount == 0.0 ||
+            std::isnan(block.price) || block.price < 0.0) {
             continue;
         }
 
@@ -697,18 +711,24 @@ dataframe apply_sector_mappings_to_round_trips(
 std::vector<round_trip_transaction> add_closing_transactions(
     const dataframe& positions,
     const std::span<const round_trip_transaction> transactions) {
+    std::vector<round_trip_transaction> result(transactions.begin(),
+                                               transactions.end());
     if (positions.get_index().empty()) {
-        throw input_error{"positions must contain at least one row"};
+        std::erase_if(result, [](const round_trip_transaction& transaction) {
+            return transaction.amount == 0.0;
+        });
+        return result;
     }
-    static_cast<void>(require_double_column(positions, cash_column));
+    const std::string cash_name{cash_column};
+    if (positions.has_column(cash_name.c_str())) {
+        static_cast<void>(require_double_column(positions, cash_column));
+    }
     std::map<std::string, double> ending_amounts;
     for (const auto& transaction : transactions) {
         ending_amounts[transaction.symbol] += transaction.amount;
     }
     const timestamp end_date =
         positions.get_index().back() + 1'000'000'000LL;
-    std::vector<round_trip_transaction> result(transactions.begin(),
-                                               transactions.end());
     for (const auto& info : positions.get_columns_info<double>()) {
         if (std::get<2>(info) != typeid(double)) {
             continue;
@@ -718,7 +738,14 @@ std::vector<round_trip_transaction> add_closing_transactions(
             continue;
         }
         const auto& values = positions.get_column<double>(name.c_str());
+        if (values.size() != positions.get_index().size()) {
+            throw input_error{
+                "numeric position columns must match the frame index length"};
+        }
         const double ending_value = values.back();
+        if (std::isnan(ending_value) || ending_value == 0.0) {
+            continue;
+        }
         const double ending_amount = ending_amounts[name];
         if (std::abs(ending_amount) < 1e-6) {
             continue;

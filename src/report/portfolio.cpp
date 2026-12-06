@@ -119,7 +119,10 @@ dataframe align_positions(const dataframe& returns,
         positions.get_index().end()) {
         throw input_error{"positions index must be unique"};
     }
-    static_cast<void>(require_double_column(positions, cash_column));
+    const std::string cash_name{cash_column};
+    if (positions.has_column(cash_name.c_str())) {
+        static_cast<void>(require_double_column(positions, cash_column));
+    }
     std::map<timestamp, std::size_t> by_date;
     for (std::size_t index = 0; index < positions.get_index().size(); ++index) {
         by_date[positions.get_index()[index]] = index;
@@ -132,6 +135,10 @@ dataframe align_positions(const dataframe& returns,
         }
         const std::string name{std::get<0>(info).c_str()};
         const auto& values = positions.get_column<double>(name.c_str());
+        if (values.size() != positions.get_index().size()) {
+            throw input_error{
+                "numeric position columns must match the frame index length"};
+        }
         for (const double value : values) {
             if (!std::isfinite(value)) {
                 throw input_error{
@@ -140,6 +147,9 @@ dataframe align_positions(const dataframe& returns,
         }
         names.push_back(name);
         columns.push_back(values.data());
+    }
+    if (names.empty()) {
+        throw input_error{"positions must contain at least one double column"};
     }
     dataframe aligned;
     std::vector<timestamp> index = returns.get_index();

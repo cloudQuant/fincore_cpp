@@ -218,6 +218,20 @@ TEST(ReportPortfolio, ProjectsTurnoverFromPositionsAndTransactions) {
     ASSERT_EQ(turnover->y.size(), 2U);
     EXPECT_NEAR(turnover->y[0], 2.0, 1e-12);
     EXPECT_NEAR(turnover->y[1], 0.08571428571428572, 1e-12);
+
+    // Positions without cash column remain supported in portfolio reports (BUG-10).
+    fincore::dataframe cashless_positions;
+    cashless_positions.load_index(
+        std::vector<fincore::timestamp>{start, start + day});
+    cashless_positions.load_column<double>(
+        "A", {100.0, 80.0}, hmdf::nan_policy::dont_pad_with_nans);
+    cashless_positions.load_column<double>(
+        "B", {-50.0, -50.0}, hmdf::nan_policy::dont_pad_with_nans);
+    const auto cashless_doc = fincore::build_portfolio_report(
+        returns, nullptr, "Cashless Portfolio", &cashless_positions, 63U,
+        transactions);
+    ASSERT_EQ(cashless_doc.sections.size(), 3U);
+    EXPECT_EQ(cashless_doc.sections[1].key, "portfolio");
 }
 
 }  // namespace

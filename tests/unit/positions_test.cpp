@@ -178,6 +178,29 @@ TEST(Positions, SupportsCustomCashAndAnAbsentLongShortCashName) {
     expect_values(concentration.get_column<double>("median_long"), {.2, nan});
     expect_values(concentration.get_column<double>("median_short"), {nan, -.5});
     expect_values(concentration.get_column<double>("max_short"), {nan, -.5});
+
+    const auto gross_without_cash = fincore::gross_lev(positions);
+    expect_values(gross_without_cash.get_column<double>("gross_lev"), {1.0, 2.0});
+
+    const auto concentration_without_cash =
+        fincore::get_max_median_position_concentration(positions);
+    expect_values(concentration_without_cash.get_column<double>("max_long"),
+                  {.8, 1.5});
+    expect_values(concentration_without_cash.get_column<double>("median_long"),
+                  {.5, 1.5});
+    expect_values(concentration_without_cash.get_column<double>("median_short"),
+                  {nan, -.5});
+    expect_values(concentration_without_cash.get_column<double>("max_short"),
+                  {nan, -.5});
+
+    const std::vector<fincore::sector_assignment> sector_map{
+        {"asset", "Tech"}, {"reserve", "CashEq"}};
+    const auto sector_without_cash =
+        fincore::get_sector_exposures(positions, sector_map);
+    expect_double_columns(sector_without_cash, {"CashEq", "Tech", "cash"});
+    expect_values(sector_without_cash.get_column<double>("CashEq"), {8.0, 9.0});
+    expect_values(sector_without_cash.get_column<double>("Tech"), {2.0, -3.0});
+    expect_values(sector_without_cash.get_column<double>("cash"), {0.0, 0.0});
 }
 
 TEST(Positions, ProducesTypedEmptyOutputFrames) {

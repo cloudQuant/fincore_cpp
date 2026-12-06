@@ -35,6 +35,9 @@ std::string checked_cash_column_name(const std::string_view cash_column_name) {
     if (cash_column_name.empty()) {
         throw input_error{"cash column name must not be empty"};
     }
+    if (cash_column_name.find('\0') != std::string_view::npos) {
+        throw input_error{"column name must not contain an embedded NUL"};
+    }
     return std::string{cash_column_name};
 }
 
@@ -63,7 +66,8 @@ std::vector<numeric_column> numeric_columns(const dataframe& positions) {
     return result;
 }
 
-const numeric_column& required_cash_column(
+const numeric_column* optional_cash_column(
+    const dataframe& positions,
     const std::vector<numeric_column>& columns,
     const std::string_view cash_column_name) {
     const std::string cash_name = checked_cash_column_name(cash_column_name);
@@ -71,10 +75,13 @@ const numeric_column& required_cash_column(
         columns, [&cash_name](const numeric_column& column) {
             return column.name == cash_name;
         });
-    if (cash == columns.end()) {
+    if (cash != columns.end()) {
+        return &*cash;
+    }
+    if (positions.has_column(cash_name.c_str())) {
         throw input_error{"cash column must be a double position column"};
     }
-    return *cash;
+    return nullptr;
 }
 
 dataframe make_frame(const std::vector<timestamp>& index,
@@ -178,7 +185,9 @@ dataframe get_max_median_position_concentration(
     const dataframe& positions,
     const std::string_view cash_column_name) {
     const auto columns = numeric_columns(positions);
-    const auto& cash = required_cash_column(columns, cash_column_name);
+    const auto* cash =
+        optional_cash_column(positions, columns, cash_column_name);
+    const std::string cash_name = checked_cash_column_name(cash_column_name);
     const std::size_t row_count = positions.get_index().size();
     auto allocations = percent_allocation_columns(columns, row_count);
     std::vector<double> max_long_values(row_count, nan);
@@ -192,7 +201,7 @@ dataframe get_max_median_position_concentration(
         long_allocations.reserve(allocations.size());
         short_allocations.reserve(allocations.size());
         for (std::size_t column = 0U; column < allocations.size(); ++column) {
-            if (allocations[column].name == cash.name) {
+            if (cash != nullptr && allocations[column].name == cash_name) {
                 continue;
             }
             const double allocation = allocations[column].values[row];
@@ -221,14 +230,16 @@ dataframe get_max_median_position_concentration(
 dataframe gross_lev(const dataframe& positions,
                     const std::string_view cash_column_name) {
     const auto columns = numeric_columns(positions);
-    const auto& cash = required_cash_column(columns, cash_column_name);
+    const auto* cash =
+        optional_cash_column(positions, columns, cash_column_name);
+    const std::string cash_name = checked_cash_column_name(cash_column_name);
     const std::size_t row_count = positions.get_index().size();
     std::vector<double> values(row_count, nan);
 
     for (std::size_t row = 0U; row < row_count; ++row) {
         double gross_exposure = 0.0;
         for (const auto& column : columns) {
-            if (column.name == cash.name) {
+            if (cash != nullptr && column.name == cash_name) {
                 continue;
             }
             const double value = column.values[row];
@@ -473,8 +484,10 @@ dataframe get_sector_exposures(
     const dataframe& positions,
     const std::span<const sector_assignment> assignments,
     const std::string_view cash_column_name) {
+    const auto columns = numeric_columns(positions);
+    const auto* cash =
+        optional_cash_column(positions, columns, cash_column_name);
     const std::string cash_name = checked_cash_column_name(cash_column_name);
-    const auto& cash = positions.get_column<double>(cash_name.c_str());
     const auto assets = asset_column_names(positions, cash_name);
     std::map<std::string, std::vector<std::string>> by_sector;
     for (const auto& assignment : assignments) {
@@ -497,8 +510,13 @@ dataframe get_sector_exposures(
             }
         }
     }
-    output.push_back({cash_name, std::vector<double>(cash.begin(),
-                                                     cash.end())});
+    if (cash != nullptr) {
+        output.push_back(
+            {cash_name, std::vector<double>(cash->values.begin(),
+                                            cash->values.end())});
+    } else {
+        output.push_back({cash_name, std::vector<double>(rows, 0.0)});
+    }
     return make_frame(positions.get_index(), std::move(output));
 }
 

@@ -355,7 +355,8 @@ TEST(Transactions, EnforcesNumericPositionAndActualGrossBookCashContracts) {
         std::vector<fincore::timestamp>{fincore::utc_timestamp(2024, 1, 2)});
     cashless.load_column<double>("asset", std::vector<double>{10.0},
                                  hmdf::nan_policy::dont_pad_with_nans);
-    EXPECT_THROW(fincore::get_turnover(cashless, transactions), fincore::input_error);
+    const auto cashless_empty_agb = fincore::get_turnover(cashless, transactions);
+    expect_values(cashless_empty_agb.get_column<double>("turnover"), {0.0});
 
     fincore::dataframe cashless_transactions;
     cashless_transactions.load_index(
@@ -364,6 +365,9 @@ TEST(Transactions, EnforcesNumericPositionAndActualGrossBookCashContracts) {
                                               hmdf::nan_policy::dont_pad_with_nans);
     cashless_transactions.load_column<double>("price", std::vector<double>{5.0},
                                               hmdf::nan_policy::dont_pad_with_nans);
+    const auto cashless_agb =
+        fincore::get_turnover(cashless, cashless_transactions);
+    expect_values(cashless_agb.get_column<double>("turnover"), {1.0});
     const auto portfolio_value = fincore::get_turnover(
         cashless, cashless_transactions,
         fincore::turnover_denominator::portfolio_value);
