@@ -527,4 +527,33 @@ TEST(PerfStats, FixedDrawBootstrapPreservesEmptyAndRejectsMalformedDraws) {
                  fincore::input_error);
 }
 
+TEST(PerfStats, FusedBootstrapKernelMatchesScalarPerfStatsIncludingNonFinite) {
+    const auto finite_df = bootstrap_fixture();
+    std::vector<std::size_t> identity(10U);
+    for (std::size_t i = 0U; i < identity.size(); ++i) {
+        identity[i] = i;
+    }
+    const std::vector<std::vector<std::size_t>> draws{identity};
+    const auto boot_finite = fincore::perf_stats_bootstrap(
+        finite_df, std::span<const std::vector<std::size_t>>{draws});
+    const auto scalar_finite = fincore::perf_stats(finite_df);
+    for (const auto& metric : boot_finite) {
+        ASSERT_EQ(metric.samples.size(), 1U);
+        expect_same_value(metric.samples[0], scalar_finite.at(metric.name));
+    }
+
+    const auto nonfinite_df = fincore::make_series(
+        {1, 2, 3, 4, 5, 6}, "returns",
+        {0.01, std::numeric_limits<double>::quiet_NaN(), -0.02,
+         std::numeric_limits<double>::infinity(), 0.03, -0.01});
+    const std::vector<std::vector<std::size_t>> nf_draws{{0U, 1U, 2U, 3U, 4U, 5U}};
+    const auto boot_nf = fincore::perf_stats_bootstrap(
+        nonfinite_df, std::span<const std::vector<std::size_t>>{nf_draws});
+    const auto scalar_nf = fincore::perf_stats(nonfinite_df);
+    for (const auto& metric : boot_nf) {
+        ASSERT_EQ(metric.samples.size(), 1U);
+        expect_same_value(metric.samples[0], scalar_nf.at(metric.name));
+    }
+}
+
 }  // namespace

@@ -410,4 +410,42 @@ TEST(BootstrapSummary, IgnoresRawIndexRepeatsNativeSeedAndOwnsResults) {
     expect_summary_near(owned, expected);
 }
 
+TEST(BootstrapSummary,
+     LargePopulationShiftedSinglePassMatchesPublicDistributions) {
+    std::vector<fincore::timestamp> idx(64U);
+    std::vector<double> vals(64U);
+    for (std::size_t i = 0U; i < idx.size(); ++i) {
+        idx[i] = static_cast<fincore::timestamp>(i + 1U);
+        vals[i] = -0.002 + 0.015 * std::sin(static_cast<double>(i) * 0.37) -
+                  0.008 * std::cos(static_cast<double>(i) * 0.19);
+    }
+    const auto returns = fincore::make_series(idx, "returns", vals);
+    constexpr std::size_t resample_count = 45U;
+    constexpr double alpha = 0.1;
+    constexpr std::uint64_t seed = 2026U;
+    const auto actual =
+        fincore::bootstrap_summary(returns, resample_count, alpha, seed);
+
+    expect_statistic_near(
+        actual.mean,
+        expected_from_public_distribution(
+            vals, returns, resample_count, alpha,
+            fincore::bootstrap_statistic::mean, seed));
+    expect_statistic_near(
+        actual.sample_standard_deviation,
+        expected_from_public_distribution(
+            vals, returns, resample_count, alpha,
+            fincore::bootstrap_statistic::sample_standard_deviation, seed));
+    expect_statistic_near(
+        actual.sharpe_ratio,
+        expected_from_public_distribution(
+            vals, returns, resample_count, alpha,
+            fincore::bootstrap_statistic::sharpe_ratio, seed));
+    expect_statistic_near(
+        actual.sortino_ratio,
+        expected_from_public_distribution(
+            vals, returns, resample_count, alpha,
+            fincore::bootstrap_statistic::sortino_ratio, seed));
+}
+
 } // namespace

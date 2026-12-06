@@ -195,13 +195,15 @@ double max_drawdown(const dataframe& returns, std::string_view column) {
         return std::numeric_limits<double>::quiet_NaN();
     }
 
-    const auto drawdowns = drawdown_series(returns, column);
-    const auto drawdown_values =
-        require_double_column(drawdowns, returns_column);
+    double wealth = 100.0;
+    double peak = wealth;
     double result = std::numeric_limits<double>::quiet_NaN();
-    for (const double value : drawdown_values) {
-        if (!std::isnan(value) && (std::isnan(result) || value < result)) {
-            result = value;
+    for (const double value : values) {
+        wealth *= 1.0 + (std::isnan(value) ? 0.0 : value);
+        peak = std::fmax(peak, wealth);
+        const double drawdown = (wealth - peak) / peak;
+        if (!std::isnan(drawdown) && (std::isnan(result) || drawdown < result)) {
+            result = drawdown;
         }
     }
     return result;
@@ -337,7 +339,8 @@ double second_max_drawdown(const dataframe& returns,
     return ranked_drawdown(returns, column, 1U);
 }
 
-double third_max_drawdown(const dataframe& returns, std::string_view column) {
+double third_max_drawdown(const dataframe& returns,
+                           std::string_view column) {
     return ranked_drawdown(returns, column, 2U);
 }
 
@@ -421,17 +424,13 @@ std::vector<drawdown_indices> top_drawdown_indices(
              recovery_slot ? std::optional<std::size_t>(active[*recovery_slot])
                            : std::nullopt});
 
-        std::vector<std::size_t> next(active.begin(),
-                                      active.begin() +
-                                          static_cast<std::ptrdiff_t>(peak_slot) +
-                                          1);
         if (recovery_slot) {
-            next.insert(next.end(),
-                        active.begin() +
-                            static_cast<std::ptrdiff_t>(*recovery_slot),
-                        active.end());
+            active.erase(
+                active.begin() + static_cast<std::ptrdiff_t>(peak_slot) + 1,
+                active.begin() + static_cast<std::ptrdiff_t>(*recovery_slot));
+        } else {
+            active.resize(peak_slot + 1U);
         }
-        active = std::move(next);
     }
     return result;
 }
@@ -451,10 +450,15 @@ std::size_t business_days_inclusive(const fincore::timestamp start,
     };
     const long long start_day = floor_divide(start, nanoseconds_per_day);
     const long long end_day = floor_divide(end, nanoseconds_per_day);
-    std::size_t count = 0;
-    for (long long day = start_day; day <= end_day; ++day) {
-        const long long weekday = ((day % 7) + 7 + 3) % 7;
-        if (weekday < 5) {
+    const auto total_days =
+        static_cast<unsigned long long>(end_day) -
+        static_cast<unsigned long long>(start_day) + 1ULL;
+    const auto full_weeks = total_days / 7ULL;
+    const auto remainder = total_days % 7ULL;
+    std::size_t count = static_cast<std::size_t>(full_weeks * 5ULL);
+    const long long start_weekday = ((start_day % 7) + 7 + 3) % 7;
+    for (unsigned long long offset = 0ULL; offset < remainder; ++offset) {
+        if ((start_weekday + static_cast<long long>(offset)) % 7 < 5) {
             ++count;
         }
     }
