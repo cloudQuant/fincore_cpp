@@ -35,6 +35,13 @@ solver_constraints build_constraints(
         constraints.target_volatility = *config.target_volatility;
     }
     for (const auto& sector : config.sector_constraints) {
+        if (!std::isfinite(sector.lower) || !std::isfinite(sector.upper)) {
+            throw input_error{"sector_constraints bounds must be finite"};
+        }
+        if (sector.lower > sector.upper) {
+            throw input_error{
+                "sector_constraints must satisfy lower <= upper"};
+        }
         detail::sector_bounds bounds;
         for (std::size_t index = 0; index < asset_names.size(); ++index) {
             const auto mapped = config.sector_map.find(asset_names[index]);
@@ -44,6 +51,11 @@ solver_constraints build_constraints(
             }
         }
         if (bounds.indices.empty()) {
+            if (sector.lower > 1e-12 || sector.upper < -1e-12) {
+                throw optimization_error{
+                    "sector_constraints cannot be satisfied: no matching "
+                    "assets"};
+            }
             continue;
         }
         bounds.lower = sector.lower;
@@ -178,9 +190,10 @@ portfolio_optimization_result optimize_portfolio(
             break;
         case portfolio_objective::target_risk:
             if (!config.target_volatility.has_value() ||
-                !std::isfinite(*config.target_volatility)) {
+                !std::isfinite(*config.target_volatility) ||
+                *config.target_volatility < 0.0) {
                 throw input_error{
-                    "target_volatility must be specified for "
+                    "target_volatility must be non-negative and finite for "
                     "objective='target_risk'"};
             }
             break;

@@ -1,14 +1,17 @@
 #include <fincore/portfolio/capacity.hpp>
 
+#include <cmath>
+
 namespace fincore {
 namespace {
 
 void validate_config(const capacity_config& config) {
-    if (!(config.max_bar_consumption > 0.0 &&
+    if (!std::isfinite(config.max_bar_consumption) ||
+        !(config.max_bar_consumption > 0.0 &&
           config.max_bar_consumption <= 1.0)) {
         throw input_error{"max_bar_consumption must be in (0, 1]"};
     }
-    if (!(config.capital_base > 0.0)) {
+    if (!std::isfinite(config.capital_base) || !(config.capital_base > 0.0)) {
         throw input_error{"capital_base must be positive"};
     }
     if (config.mean_volume_window < 1U) {

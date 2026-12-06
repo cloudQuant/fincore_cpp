@@ -171,6 +171,31 @@ TEST(RiskEvt, EvtModelsValidateAlphaAndBlockSize) {
     EXPECT_THROW(static_cast<void>(fincore::gev_fit(
                      flat, 2U, fincore::evt_tail::lower)),
                  fincore::input_error);
+
+    const auto too_few_finite = fincore::make_series(
+        std::vector<fincore::timestamp>{1, 2, 3, 4, 5}, "returns",
+        std::vector<double>{-0.01, 0.02, -0.03,
+                            std::numeric_limits<double>::infinity(),
+                            -std::numeric_limits<double>::infinity()});
+    EXPECT_THROW(static_cast<void>(fincore::gev_fit(too_few_finite)),
+                 fincore::input_error);
+
+    const auto clean_eight = fincore::make_series(
+        std::vector<fincore::timestamp>{1, 2, 3, 4, 5, 6, 7, 8}, "returns",
+        std::vector<double>{-0.04, 0.01, -0.02, 0.03, -0.05, 0.02, -0.01,
+                            0.04});
+    const auto inf_padded = fincore::make_series(
+        std::vector<fincore::timestamp>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
+        "returns",
+        std::vector<double>{-0.04, std::numeric_limits<double>::infinity(),
+                            0.01, -0.02, 0.03, -0.05,
+                            -std::numeric_limits<double>::infinity(), 0.02,
+                            -0.01, 0.04});
+    const auto clean_gev = fincore::gev_fit(clean_eight);
+    const auto filtered_gev = fincore::gev_fit(inf_padded);
+    EXPECT_DOUBLE_EQ(filtered_gev.xi, clean_gev.xi);
+    EXPECT_DOUBLE_EQ(filtered_gev.mu, clean_gev.mu);
+    EXPECT_DOUBLE_EQ(filtered_gev.sigma, clean_gev.sigma);
 }
 
 namespace {

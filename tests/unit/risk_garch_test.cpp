@@ -275,9 +275,18 @@ TEST(RiskGarch, ConditionalVaRAndESComposeModelForecasts) {
     EXPECT_DOUBLE_EQ(garch_var.conditional_variances[0],
                      garch_forecast[0]);
 
-    const auto invalid = fincore::conditional_var(
-        frame, fincore::garch_model::egarch, 0.0, 1U);
-    EXPECT_TRUE(std::isnan(invalid.value));
+    const fincore::dataframe empty_frame;
+    for (const double bad_alpha :
+         {0.0, 1.0, -0.05, 1.5, nan, std::numeric_limits<double>::infinity()}) {
+        EXPECT_THROW(static_cast<void>(fincore::conditional_var(
+                         empty_frame, fincore::garch_model::egarch, bad_alpha,
+                         1U)),
+                     fincore::input_error);
+        EXPECT_THROW(static_cast<void>(fincore::conditional_es(
+                         empty_frame, fincore::garch_model::egarch, bad_alpha,
+                         1U)),
+                     fincore::input_error);
+    }
 }
 
 TEST(RiskGarch, FamilyFitsRejectShortInputAndNulSelectors) {

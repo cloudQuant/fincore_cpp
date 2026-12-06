@@ -260,8 +260,10 @@ double checked_ratio(const std::vector<double>& numerator_values,
     const double mean = checked_mean(numerator_values);
     const double standard_deviation = checked_sample_standard_deviation(deviation_values);
     if (standard_deviation == 0.0) {
-        return mean == 0.0 ? std::numeric_limits<double>::quiet_NaN()
-                           : std::numeric_limits<double>::infinity();
+        return mean == 0.0
+                   ? std::numeric_limits<double>::quiet_NaN()
+                   : std::copysign(std::numeric_limits<double>::infinity(),
+                                   mean);
     }
     const double ratio = mean / standard_deviation;
     const double annualized_ratio = ratio * annualization_scale;

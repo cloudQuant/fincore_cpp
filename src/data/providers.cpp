@@ -130,6 +130,93 @@ std::string batch_error_message(
          " symbol(s) from " + provider + ": " + joined;
 }
 
+bool equals_ascii_case_insensitive(const std::string_view left,
+                                   const std::string_view right) noexcept {
+  if (left.size() != right.size()) {
+    return false;
+  }
+  for (std::size_t index = 0U; index < left.size(); ++index) {
+    const unsigned char a = static_cast<unsigned char>(left[index]);
+    const unsigned char b = static_cast<unsigned char>(right[index]);
+    const unsigned char lower_a =
+        (a >= 'A' && a <= 'Z') ? static_cast<unsigned char>(a - 'A' + 'a') : a;
+    const unsigned char lower_b =
+        (b >= 'A' && b <= 'Z') ? static_cast<unsigned char>(b - 'A' + 'a') : b;
+    if (lower_a != lower_b) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool is_sensitive_query_key(const std::string_view key) noexcept {
+  return equals_ascii_case_insensitive(key, "apikey") ||
+         equals_ascii_case_insensitive(key, "api_key") ||
+         equals_ascii_case_insensitive(key, "token") ||
+         equals_ascii_case_insensitive(key, "access_token") ||
+         equals_ascii_case_insensitive(key, "secret") ||
+         equals_ascii_case_insensitive(key, "key");
+}
+
+bool is_value_terminator(const char ch) noexcept {
+  return ch == '&' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' ||
+         ch == '"' || ch == '\'' || ch == ')' || ch == ']' || ch == '>' ||
+         ch == '#';
+}
+
+std::string sanitize_provider_error(const std::string_view message) {
+  std::string sanitized;
+  sanitized.reserve(message.size());
+  std::size_t cursor = 0U;
+  while (cursor < message.size()) {
+    const char ch = message[cursor];
+    if (ch == '?' || ch == '&') {
+      sanitized.push_back(ch);
+      ++cursor;
+      const std::size_t key_start = cursor;
+      while (cursor < message.size() && message[cursor] != '=' &&
+             message[cursor] != '&' && !is_value_terminator(message[cursor])) {
+        ++cursor;
+      }
+      const std::string_view key = message.substr(key_start, cursor - key_start);
+      sanitized.append(key);
+      if (cursor < message.size() && message[cursor] == '=' &&
+          is_sensitive_query_key(key)) {
+        sanitized.push_back('=');
+        ++cursor;
+        while (cursor < message.size() && !is_value_terminator(message[cursor])) {
+          ++cursor;
+        }
+        sanitized.append("***");
+        continue;
+      }
+      continue;
+    }
+    if ((ch == 'B' || ch == 'b') && cursor + 7U <= message.size() &&
+        equals_ascii_case_insensitive(message.substr(cursor, 7U), "bearer ")) {
+      sanitized.append(message.substr(cursor, 7U));
+      cursor += 7U;
+      while (cursor < message.size() && !is_value_terminator(message[cursor])) {
+        ++cursor;
+      }
+      sanitized.append("***");
+      continue;
+    }
+    sanitized.push_back(ch);
+    ++cursor;
+  }
+  return sanitized;
+}
+
+std::map<std::string, std::string> sanitize_error_map(
+    std::map<std::string, std::string> errors) {
+  for (auto& [symbol, message] : errors) {
+    (void)symbol;
+    message = sanitize_provider_error(message);
+  }
+  return errors;
+}
+
 }  // namespace
 
 batch_fetch_error::batch_fetch_error(
@@ -140,7 +227,7 @@ batch_fetch_error::batch_fetch_error(
           batch_error_message(provider, errors),
           batch_error_fields(provider, errors))),
       provider_(std::move(provider)),
-      errors_(std::move(errors)),
+      errors_(sanitize_error_map(std::move(errors))),
       partial_results_(std::move(partial_results)) {}
 
 std::map<std::string, dataframe> data_provider::fetch_multiple(
@@ -154,7 +241,7 @@ std::map<std::string, dataframe> data_provider::fetch_multiple(
     try {
       results[symbol] = fetch(symbol, start, end, interval, adjust_value);
     } catch (const std::exception& error) {
-      errors[symbol] = error.what();
+      errors[symbol] = sanitize_provider_error(error.what());
       if (!strict) {
         results[symbol] = dataframe{};
       }

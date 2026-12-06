@@ -2,6 +2,8 @@
 
 #include <fincore/errors.hpp>
 
+#include <cmath>
+
 namespace fincore {
 
 request_policy::request_policy(double connect_timeout_value,
@@ -15,7 +17,9 @@ request_policy::request_policy(double connect_timeout_value,
 }
 
 void request_policy::validate() const {
-  if (connect_timeout <= 0.0 || read_timeout <= 0.0 || total_timeout <= 0.0) {
+  if (!std::isfinite(connect_timeout) || connect_timeout <= 0.0 ||
+      !std::isfinite(read_timeout) || read_timeout <= 0.0 ||
+      !std::isfinite(total_timeout) || total_timeout <= 0.0) {
     throw fincore_error{validation_error("timeouts must be positive")};
   }
   if (max_attempts < 1) {

@@ -78,7 +78,7 @@ TEST(PerformanceReturns, TwrMatchesPythonOracle) {
     EXPECT_DOUBLE_EQ(fincore::twr(zeros), 0.0);
 }
 
-TEST(PerformanceReturns, TwrDropsNanOnlyAndPreservesNonfiniteClasses) {
+TEST(PerformanceReturns, TwrDropsNonfiniteObservationsMatchingPythonOracle) {
     const double infinity = std::numeric_limits<double>::infinity();
     const auto empty = fincore::make_series({}, "returns", {});
     const auto all_nan =
@@ -98,10 +98,8 @@ TEST(PerformanceReturns, TwrDropsNanOnlyAndPreservesNonfiniteClasses) {
     EXPECT_NEAR(fincore::twr(nan_mixed), 0.019494000000000122, 1e-15);
     EXPECT_DOUBLE_EQ(fincore::twr(total_loss), -1.0);
     EXPECT_NEAR(fincore::twr(below_minus_one), -1.6, 1e-15);
-    EXPECT_TRUE(std::isinf(fincore::twr(positive_inf)));
-    EXPECT_GT(fincore::twr(positive_inf), 0.0);
-    EXPECT_TRUE(std::isinf(fincore::twr(negative_inf)));
-    EXPECT_LT(fincore::twr(negative_inf), 0.0);
+    EXPECT_NEAR(fincore::twr(positive_inf), 0.01, 1e-15);
+    EXPECT_NEAR(fincore::twr(negative_inf), 0.01, 1e-15);
 }
 
 TEST(PerformanceReturns, TwrSupportsSelectorsAndRejectsNul) {
@@ -126,6 +124,11 @@ TEST(PerformanceReturns, TwrSupportsSelectorsAndRejectsNul) {
         fincore::input_error);
     EXPECT_THROW(static_cast<void>(fincore::twr(strategy, "")),
                  fincore::input_error);
+
+    const auto wipeout_with_inf = fincore::make_series(
+        {1, 2, 3}, "returns",
+        {-1.0, std::numeric_limits<double>::infinity(), 0.25});
+    EXPECT_DOUBLE_EQ(fincore::twr(wipeout_with_inf), -1.0);
 }
 
 TEST(PerformanceReturns, TwrReturnsOwnedScalarAfterInputLifetimeEnds) {

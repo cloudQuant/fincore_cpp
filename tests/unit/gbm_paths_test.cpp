@@ -162,25 +162,16 @@ TEST(GbmPaths, BuildsFiniteUnseededPaths) {
     }
 }
 
-TEST(GbmPaths, PropagatesZeroNegativeInitialValuesAndFiniteNegativeVolatility) {
-    const auto zero = fincore::geometric_brownian_motion(
-        0.0, 0.05, 0.2, 1.0, 0.25, 2U, 22U);
-    expect_path_schema(zero, 4U, 2U);
-    for (const std::string_view name : {"path_0", "path_1"}) {
-        EXPECT_EQ(zero.get_column<double>(name.data()),
-                  (std::vector<double>{0.0, 0.0, 0.0, 0.0, 0.0}));
-    }
-
-    const auto negative = fincore::geometric_brownian_motion(
-        -100.0, 0.1, 0.0, 0.5, 0.25, 1U, 22U);
-    expect_path_schema(negative, 2U, 1U);
-    expect_path_values(negative, "path_0",
-                       {-100.0, -102.53151205244289, -105.12710963760242});
-
-    const auto negative_volatility = fincore::geometric_brownian_motion(
-        10.0, 0.0, -0.2, 0.25, 0.25, 1U, 22U);
-    expect_path_schema(negative_volatility, 1U, 1U);
-    EXPECT_TRUE(std::isfinite(negative_volatility.get_column<double>("path_0")[1]));
+TEST(GbmPaths, RejectsNonpositiveInitialValuesAndNegativeVolatility) {
+    EXPECT_THROW(fincore::geometric_brownian_motion(
+                     0.0, 0.05, 0.2, 1.0, 0.25, 2U, 22U),
+                 fincore::input_error);
+    EXPECT_THROW(fincore::geometric_brownian_motion(
+                     -100.0, 0.1, 0.0, 0.5, 0.25, 1U, 22U),
+                 fincore::input_error);
+    EXPECT_THROW(fincore::geometric_brownian_motion(
+                     10.0, 0.0, -0.2, 0.25, 0.25, 1U, 22U),
+                 fincore::input_error);
 }
 
 TEST(GbmPaths, OwnsIndexLabelsAndValuesAfterLocalConstruction) {

@@ -16,7 +16,7 @@ double twr(const dataframe& returns, std::string_view column) {
     const auto values = require_double_column(returns, column);
     double product = 1.0;
     for (const double value : values) {
-        if (!std::isnan(value)) {
+        if (std::isfinite(value)) {
             product *= 1.0 + value;
         }
     }

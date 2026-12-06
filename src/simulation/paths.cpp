@@ -57,9 +57,15 @@ void validate_model_inputs(const double initial_value,
                            const double time_step,
                            const std::size_t path_count) {
     require_finite(initial_value, "GBM initial value must be finite");
+    if (initial_value <= 0.0) {
+        throw input_error{"GBM initial value must be positive"};
+    }
     require_finite(annualized_drift, "GBM annualized drift must be finite");
     require_finite(annualized_volatility,
                    "GBM annualized volatility must be finite");
+    if (annualized_volatility < 0.0) {
+        throw input_error{"GBM annualized volatility must be nonnegative"};
+    }
     require_finite(total_years, "GBM total years must be finite");
     require_finite(time_step, "GBM time step must be finite");
     if (time_step <= 0.0) {

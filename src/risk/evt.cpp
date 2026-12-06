@@ -640,19 +640,21 @@ gev_parameters gev_fit(const dataframe& data,
     std::vector<double> values;
     values.reserve(raw_values.size());
     for (const double value : raw_values) {
-        if (!std::isnan(value)) {
+        if (std::isfinite(value)) {
             values.push_back(value);
         }
     }
-    if (values.empty()) {
-        throw input_error{"GEV fit requires at least one observation"};
+    if (values.size() < 4U) {
+        throw input_error{
+            "Not enough finite observations for GEV fitting (need >= 4)"};
     }
 
     const std::size_t block =
         block_size.has_value()
             ? *block_size
-            : static_cast<std::size_t>(
-                  std::sqrt(static_cast<double>(values.size())));
+            : std::max<std::size_t>(
+                  2U, static_cast<std::size_t>(
+                          std::sqrt(static_cast<double>(values.size()))));
     if (block == 0U) {
         throw input_error{"block_size must be a positive integer"};
     }

@@ -216,6 +216,18 @@ TEST(Capacity, ValidatesConfigurationLikePythonDataclass) {
     EXPECT_THROW(static_cast<void>(fincore::assess_liquidity(
                      positions, no_trades, prices, volumes, bad_days)),
                  fincore::input_error);
+
+    fincore::capacity_config inf_capital;
+    inf_capital.capital_base = std::numeric_limits<double>::infinity();
+    EXPECT_THROW(static_cast<void>(fincore::assess_liquidity(
+                     positions, no_trades, prices, volumes, inf_capital)),
+                 fincore::input_error);
+
+    fincore::capacity_config nan_bar;
+    nan_bar.max_bar_consumption = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW(static_cast<void>(fincore::assess_liquidity(
+                     positions, no_trades, prices, volumes, nan_bar)),
+                 fincore::input_error);
 }
 
 }  // namespace

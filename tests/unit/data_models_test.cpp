@@ -35,7 +35,8 @@ class fake_provider final : public fincore::data_provider {
                            std::string_view, std::string_view,
                            bool) const override {
     if (symbol == "BAD") {
-      throw std::runtime_error("no data for BAD");
+      throw std::runtime_error(
+          "no data for BAD from https://api.example/query?function=DAILY&apikey=SUPER_SECRET_KEY&symbol=BAD (Bearer tok_live_999)");
     }
     return make_prices();
   }
@@ -56,6 +57,13 @@ TEST(RequestPolicyTest, DefaultsAndValidation) {
   EXPECT_THROW(fincore::request_policy(0.0, 30.0, 60.0, 3),
                fincore::fincore_error);
   EXPECT_THROW(fincore::request_policy(10.0, -1.0, 60.0, 3),
+               fincore::fincore_error);
+  EXPECT_THROW(fincore::request_policy(std::numeric_limits<double>::quiet_NaN(),
+                                       30.0, 60.0, 3),
+               fincore::fincore_error);
+  EXPECT_THROW(fincore::request_policy(10.0, 30.0,
+                                       std::numeric_limits<double>::infinity(),
+                                       3),
                fincore::fincore_error);
   EXPECT_THROW(fincore::request_policy(10.0, 30.0, 60.0, 0),
                fincore::fincore_error);
@@ -151,6 +159,12 @@ TEST(DataProviderTest, FetchMultipleStrictRaisesBatchFetchError) {
     EXPECT_EQ(error.provider(), "Fake");
     ASSERT_EQ(error.errors().size(), 1U);
     EXPECT_NE(error.errors().at("BAD").find("no data for BAD"),
+              std::string::npos);
+    EXPECT_NE(error.errors().at("BAD").find("apikey=***"),
+              std::string::npos);
+    EXPECT_EQ(error.errors().at("BAD").find("SUPER_SECRET_KEY"),
+              std::string::npos);
+    EXPECT_EQ(error.errors().at("BAD").find("tok_live_999"),
               std::string::npos);
     ASSERT_EQ(error.partial_results().size(), 1U);
     EXPECT_TRUE(error.partial_results().count("GOOD") == 1U);

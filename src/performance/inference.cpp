@@ -15,7 +15,7 @@ std::vector<double> clean_values(const dataframe& returns,
     std::vector<double> clean;
     clean.reserve(values.size());
     for (const double value : values) {
-        if (!std::isnan(value)) {
+        if (std::isfinite(value)) {
             clean.push_back(value);
         }
     }
@@ -68,11 +68,11 @@ double sharpe_standard_error(const dataframe& returns,
         throw input_error{"column name must not contain an embedded NUL"};
     }
     auto clean = clean_values(returns, column);
+    if (!std::isfinite(risk_free) || clean.size() < 2) {
+        return nan;
+    }
     for (double& value : clean) {
         value -= risk_free;
-    }
-    if (clean.size() < 2) {
-        return nan;
     }
     const double sharpe = sharpe_ratio_of(clean);
     return std::sqrt(
@@ -88,7 +88,7 @@ std::pair<double, double> sharpe_confidence_interval(
         throw input_error{"column name must not contain an embedded NUL"};
     }
     auto clean = clean_values(returns, column);
-    if (clean.size() < 2) {
+    if (!std::isfinite(risk_free) || !std::isfinite(z) || clean.size() < 2) {
         return {nan, nan};
     }
     for (double& value : clean) {

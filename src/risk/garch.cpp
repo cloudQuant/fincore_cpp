@@ -659,14 +659,16 @@ garch_conditional_estimate conditional_var(const dataframe& returns,
                                            const double alpha,
                                            const std::size_t horizon,
                                            const std::string_view column) {
+    if (!std::isfinite(alpha) || !(alpha > 0.0 && alpha < 1.0)) {
+        throw input_error{"alpha must be finite and in (0, 1)"};
+    }
     const auto forecast =
         forecast_volatility(returns, model, horizon, column);
     double total = 0.0;
     for (const double value : forecast.forecasts) {
         total += value;
     }
-    const double quantile =
-        alpha > 0.0 && alpha < 1.0 ? normal_ppf(alpha) : nan;
+    const double quantile = normal_ppf(alpha);
     garch_conditional_estimate result{};
     result.value = quantile * std::sqrt(total);
     result.conditional_variances = forecast.forecasts;
@@ -679,14 +681,16 @@ garch_conditional_estimate conditional_es(const dataframe& returns,
                                           const double alpha,
                                           const std::size_t horizon,
                                           const std::string_view column) {
+    if (!std::isfinite(alpha) || !(alpha > 0.0 && alpha < 1.0)) {
+        throw input_error{"alpha must be finite and in (0, 1)"};
+    }
     const auto forecast =
         forecast_volatility(returns, model, horizon, column);
     double total = 0.0;
     for (const double value : forecast.forecasts) {
         total += value;
     }
-    const double quantile =
-        alpha > 0.0 && alpha < 1.0 ? normal_ppf(alpha) : nan;
+    const double quantile = normal_ppf(alpha);
     garch_conditional_estimate result{};
     result.value = -std::sqrt(total) * normal_pdf(quantile) / alpha;
     result.conditional_variances = forecast.forecasts;

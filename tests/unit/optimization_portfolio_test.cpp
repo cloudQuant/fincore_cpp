@@ -312,9 +312,30 @@ TEST(OptimizationPortfolio, RejectsInvalidInputs) {
     EXPECT_THROW(static_cast<void>(fincore::optimize_portfolio(frame, config)),
                  fincore::input_error);
     config = {};
+    config.objective = fincore::portfolio_objective::target_risk;
+    config.target_volatility = -0.05;
+    EXPECT_THROW(static_cast<void>(fincore::optimize_portfolio(frame, config)),
+                 fincore::input_error);
+
+    config = {};
     config.sector_constraints = {{"x", 0.1, 0.5}};
     EXPECT_THROW(static_cast<void>(fincore::optimize_portfolio(frame, config)),
                  fincore::input_error);
+
+    config.sector_map = {{"A", "x"}, {"B", "x"}, {"C", "y"}, {"D", "y"}};
+    config.sector_constraints = {{"x", 0.6, 0.4}};
+    EXPECT_THROW(static_cast<void>(fincore::optimize_portfolio(frame, config)),
+                 fincore::input_error);
+    config.sector_constraints = {
+        {"x", std::numeric_limits<double>::quiet_NaN(), 0.5}};
+    EXPECT_THROW(static_cast<void>(fincore::optimize_portfolio(frame, config)),
+                 fincore::input_error);
+    config.sector_constraints = {{"unmatched", 0.1, 0.5}};
+    EXPECT_THROW(static_cast<void>(fincore::optimize_portfolio(frame, config)),
+                 fincore::optimization_error);
+    config.sector_constraints = {{"unmatched", 0.0, 0.5}};
+    EXPECT_NO_THROW(
+        static_cast<void>(fincore::optimize_portfolio(frame, config)));
 
     EXPECT_THROW(
         static_cast<void>(fincore::efficient_frontier(

@@ -139,6 +139,8 @@ TEST(BootstrapDistribution, PreservesDegenerateSingletonAndZeroCountSemantics) {
         fincore::make_series({1, 2}, "returns", {0.0, 0.0});
     const auto nonzero_mean_constant =
         fincore::make_series({1, 2}, "returns", {0.01, 0.01});
+    const auto negative_mean_constant =
+        fincore::make_series({1, 2}, "returns", {-0.01, -0.01});
     for (const auto statistic : {fincore::bootstrap_statistic::sharpe_ratio,
                                  fincore::bootstrap_statistic::sortino_ratio}) {
         const auto zero_mean = fincore::bootstrap_distribution(
@@ -151,6 +153,12 @@ TEST(BootstrapDistribution, PreservesDegenerateSingletonAndZeroCountSemantics) {
             nonzero_mean_constant, 3U, statistic, 42U);
         for (const double value : bootstrap_values(nonzero_mean)) {
             EXPECT_EQ(value, std::numeric_limits<double>::infinity());
+        }
+
+        const auto negative_mean = fincore::bootstrap_distribution(
+            negative_mean_constant, 3U, statistic, 42U);
+        for (const double value : bootstrap_values(negative_mean)) {
+            EXPECT_EQ(value, -std::numeric_limits<double>::infinity());
         }
     }
 

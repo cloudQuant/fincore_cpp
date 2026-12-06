@@ -278,19 +278,18 @@ TEST(MonteCarloSimulation, ParameterComposerOmittedSeedIsNotFixed) {
 
 TEST(MonteCarloSimulation,
      ParameterComposerPreservesAcceptedFiniteRawGbmBoundaries) {
-  const auto zero = fincore::simulate_monte_carlo_from_parameters(
-      0.05, 0.2, 0.0, 2U, 2U, 22U);
-  EXPECT_EQ(zero.paths().get_column<double>("path_0"),
-            (std::vector<double>{0.0, 0.0, 0.0}));
-  EXPECT_EQ(zero.statistics().mean, 0.0);
-
-  const auto negative = fincore::simulate_monte_carlo_from_parameters(
-      0.252, 0.0, -2.0, 2U, 2U, 22U);
-  EXPECT_LT(negative.paths().get_column<double>("path_0").back(), -2.0);
-  EXPECT_TRUE(std::isfinite(negative.statistics().mean));
+  EXPECT_THROW(static_cast<void>(fincore::simulate_monte_carlo_from_parameters(
+                   0.05, 0.2, 0.0, 2U, 2U, 22U)),
+               fincore::input_error);
+  EXPECT_THROW(static_cast<void>(fincore::simulate_monte_carlo_from_parameters(
+                   0.252, 0.0, -2.0, 2U, 2U, 22U)),
+               fincore::input_error);
+  EXPECT_THROW(static_cast<void>(fincore::simulate_monte_carlo_from_parameters(
+                   -0.15, -0.3, 1.0, 3U, 7U, 22U)),
+               fincore::input_error);
 
   constexpr double negative_drift = -0.15;
-  constexpr double negative_volatility = -0.3;
+  constexpr double positive_volatility = 0.3;
   constexpr double initial_value = 1.0;
   constexpr std::size_t path_count = 3U;
   constexpr std::size_t horizon = 7U;
@@ -298,12 +297,12 @@ TEST(MonteCarloSimulation,
   const auto direct = fincore::analyze_simulation_paths(
       fincore::geometric_brownian_motion(
           initial_value, negative_drift / 252.0,
-          negative_volatility / std::sqrt(252.0),
+          positive_volatility / std::sqrt(252.0),
           static_cast<double>(horizon) / 252.0, 1.0 / 252.0, path_count,
           seed));
   const auto negative_parameters =
       fincore::simulate_monte_carlo_from_parameters(
-          negative_drift, negative_volatility, initial_value, path_count,
+          negative_drift, positive_volatility, initial_value, path_count,
           horizon, seed);
   expect_same_result(negative_parameters, direct);
 }

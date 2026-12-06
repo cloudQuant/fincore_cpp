@@ -62,6 +62,21 @@ TEST(PerformanceInference, SharpeConfidenceIntervalMatchesPythonOracle) {
         fincore::sharpe_confidence_interval(singleton);
     EXPECT_TRUE(std::isnan(short_interval.first));
     EXPECT_TRUE(std::isnan(short_interval.second));
+
+    const double inf = std::numeric_limits<double>::infinity();
+    const auto inf_mixed = fincore::make_series(
+        {1, 2, 3, 4, 5}, "returns", {0.01, inf, -0.02, -inf, 0.03});
+    EXPECT_NEAR(fincore::standard_error_of_mean(inf_mixed),
+                0.014529663145135579, 1e-15);
+    EXPECT_TRUE(std::isnan(fincore::sharpe_standard_error(returns, nan)));
+    EXPECT_TRUE(std::isnan(fincore::sharpe_standard_error(returns, inf)));
+    const auto bad_rf_ci = fincore::sharpe_confidence_interval(returns, inf);
+    EXPECT_TRUE(std::isnan(bad_rf_ci.first));
+    EXPECT_TRUE(std::isnan(bad_rf_ci.second));
+    const auto bad_z_ci =
+        fincore::sharpe_confidence_interval(returns, 0.0, nan);
+    EXPECT_TRUE(std::isnan(bad_z_ci.first));
+    EXPECT_TRUE(std::isnan(bad_z_ci.second));
 }
 
 TEST(PerformanceInference, SupportsSelectorsAndRejectsNul) {
