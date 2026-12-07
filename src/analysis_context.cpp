@@ -7,7 +7,9 @@
 #include <fincore/metrics/returns.hpp>
 
 #include <functional>
+#include <mutex>
 #include <string>
+#include <utility>
 
 namespace fincore {
 
@@ -23,9 +25,58 @@ analysis_context::analysis_context(dataframe returns,
     }
 }
 
+analysis_context::analysis_context(const analysis_context& other)
+    : annualization_{0.0} {
+    std::lock_guard<std::mutex> lock{other.cache_mutex_};
+    returns_ = other.returns_;
+    benchmark_ = other.benchmark_;
+    annualization_ = other.annualization_;
+    scalar_cache_ = other.scalar_cache_;
+    computation_counts_ = other.computation_counts_;
+}
+
+analysis_context::analysis_context(analysis_context&& other) noexcept
+    : annualization_{0.0} {
+    std::lock_guard<std::mutex> lock{other.cache_mutex_};
+    returns_ = std::move(other.returns_);
+    benchmark_ = std::move(other.benchmark_);
+    annualization_ = other.annualization_;
+    scalar_cache_ = std::move(other.scalar_cache_);
+    computation_counts_ = std::move(other.computation_counts_);
+}
+
+analysis_context& analysis_context::operator=(const analysis_context& other) {
+    if (this == &other) {
+        return *this;
+    }
+    std::scoped_lock lock{cache_mutex_, other.cache_mutex_};
+    returns_ = other.returns_;
+    benchmark_ = other.benchmark_;
+    annualization_ = other.annualization_;
+    scalar_cache_ = other.scalar_cache_;
+    computation_counts_ = other.computation_counts_;
+    return *this;
+}
+
+analysis_context& analysis_context::operator=(
+    analysis_context&& other) noexcept {
+    if (this == &other) {
+        return *this;
+    }
+    std::scoped_lock lock{cache_mutex_, other.cache_mutex_};
+    returns_ = std::move(other.returns_);
+    benchmark_ = std::move(other.benchmark_);
+    annualization_ = other.annualization_;
+    scalar_cache_ = std::move(other.scalar_cache_);
+    computation_counts_ = std::move(other.computation_counts_);
+    return *this;
+}
+
 double analysis_context::cached(std::string_view key) const {
+    std::lock_guard<std::mutex> lock{cache_mutex_};
     const std::string key_string{key};
-    if (const auto existing = scalar_cache_.find(key_string); existing != scalar_cache_.end()) {
+    if (const auto existing = scalar_cache_.find(key_string);
+        existing != scalar_cache_.end()) {
         return existing->second;
     }
 
@@ -79,6 +130,7 @@ std::map<std::string, double> analysis_context::summary() const {
 }
 
 std::size_t analysis_context::computation_count(std::string_view key) const {
+    std::lock_guard<std::mutex> lock{cache_mutex_};
     const auto count = computation_counts_.find(std::string{key});
     return count == computation_counts_.end() ? 0U : count->second;
 }
