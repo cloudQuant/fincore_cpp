@@ -4,12 +4,22 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <vector>
+
+#if defined(_WIN32)
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -75,6 +85,39 @@ std::string read_file(const std::filesystem::path& path) {
     return std::string(std::istreambuf_iterator<char>(stream),
                        std::istreambuf_iterator<char>());
 }
+
+std::uint64_t current_process_id() noexcept {
+#if defined(_WIN32)
+    return static_cast<std::uint64_t>(_getpid());
+#else
+    return static_cast<std::uint64_t>(::getpid());
+#endif
+}
+
+struct scoped_temp_dir {
+    std::filesystem::path dir;
+
+    explicit scoped_temp_dir(const std::string_view prefix) {
+        static std::atomic<std::uint64_t> counter{0U};
+        const auto ticks = static_cast<std::uint64_t>(
+            std::chrono::steady_clock::now().time_since_epoch().count());
+        const auto seq = counter.fetch_add(1U, std::memory_order_relaxed);
+        dir = std::filesystem::temp_directory_path() /
+              (std::string{prefix} + "_" +
+               std::to_string(current_process_id()) + "_" +
+               std::to_string(ticks) + "_" + std::to_string(seq));
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+
+    ~scoped_temp_dir() {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+
+    scoped_temp_dir(const scoped_temp_dir&) = delete;
+    scoped_temp_dir& operator=(const scoped_temp_dir&) = delete;
+};
 
 }  // namespace
 
@@ -198,10 +241,8 @@ TEST(ReportRenderers, PdfBytesAreDeterministicAndWellFormed) {
 
 TEST(ReportRenderers, WritePdfCreatesParentsAndOwningBundle) {
     const auto document = sample_document();
-    const auto directory = std::filesystem::temp_directory_path() /
-                           "fincore_i8_pdf_test";
-    std::filesystem::remove_all(directory);
-    const auto target = directory / "nested" / "report.pdf";
+    const scoped_temp_dir temp_root{"fincore_i8_pdf_test"};
+    const auto target = temp_root.dir / "nested" / "report.pdf";
     const auto bundle = fincore::write_pdf(document, target.string());
     EXPECT_EQ(bundle.metadata.at("backend"), "pdf");
     EXPECT_EQ(bundle.report_digest(), document.semantic_digest());
@@ -214,7 +255,6 @@ TEST(ReportRenderers, WritePdfCreatesParentsAndOwningBundle) {
     EXPECT_FALSE(artifact->owned);
     EXPECT_EQ(artifact->content, written);
     EXPECT_THROW(fincore::write_pdf(document, ""), fincore::input_error);
-    std::filesystem::remove_all(directory);
 }
 
 TEST(ReportRenderers, PdfRejectsOverlongUtf8AndPreservesValidLatin1) {

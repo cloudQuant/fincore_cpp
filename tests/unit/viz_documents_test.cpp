@@ -7,9 +7,17 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
+
+#if defined(_WIN32)
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -44,9 +52,25 @@ std::string read_file(const std::filesystem::path& path) {
                        std::istreambuf_iterator<char>());
 }
 
+std::uint64_t current_process_id() noexcept {
+#if defined(_WIN32)
+    return static_cast<std::uint64_t>(_getpid());
+#else
+    return static_cast<std::uint64_t>(::getpid());
+#endif
+}
+
 std::filesystem::path temporary_path(const std::string& name) {
-    const auto path = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove(path);
+    static std::atomic<std::uint64_t> counter{0U};
+    const auto ticks = static_cast<std::uint64_t>(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto seq = counter.fetch_add(1U, std::memory_order_relaxed);
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("fincore_" + std::to_string(current_process_id()) + "_" +
+                       std::to_string(ticks) + "_" + std::to_string(seq) + "_" +
+                       name);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
     return path;
 }
 

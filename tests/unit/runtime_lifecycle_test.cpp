@@ -4,11 +4,59 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#if defined(_WIN32)
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace {
+
+std::uint64_t current_process_id() noexcept {
+#if defined(_WIN32)
+  return static_cast<std::uint64_t>(_getpid());
+#else
+  return static_cast<std::uint64_t>(::getpid());
+#endif
+}
+
+struct scoped_temp_dir {
+  std::filesystem::path dir;
+
+  explicit scoped_temp_dir(const std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    const auto ticks = static_cast<std::uint64_t>(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto seq = counter.fetch_add(1U, std::memory_order_relaxed);
+    std::error_code ec;
+    auto base = std::filesystem::canonical(
+        std::filesystem::temp_directory_path(), ec);
+    if (ec || base.empty()) {
+      ec.clear();
+      base = std::filesystem::temp_directory_path();
+    }
+    dir = base / (std::string{prefix} + "_" +
+                  std::to_string(current_process_id()) + "_" +
+                  std::to_string(ticks) + "_" + std::to_string(seq));
+    std::filesystem::remove_all(dir, ec);
+  }
+
+  ~scoped_temp_dir() {
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+  }
+
+  scoped_temp_dir(const scoped_temp_dir&) = delete;
+  scoped_temp_dir& operator=(const scoped_temp_dir&) = delete;
+};
 
 TEST(ArtifactBundleLifecycleTest, AddCloseAndSeal) {
   fincore::artifact_bundle bundle;
@@ -23,10 +71,9 @@ TEST(ArtifactBundleLifecycleTest, AddCloseAndSeal) {
   EXPECT_TRUE(bundle.closed());
 
   EXPECT_THROW(bundle.add("late.txt", "x"), fincore::fincore_error);
-  EXPECT_THROW(
-      fincore::write_artifact_bundle(
-          bundle, std::filesystem::temp_directory_path() / "i8-closed-bundle"),
-      fincore::fincore_error);
+  const scoped_temp_dir closed_dir{"fincore_i8_closed_bundle"};
+  EXPECT_THROW(fincore::write_artifact_bundle(bundle, closed_dir.dir),
+               fincore::fincore_error);
 }
 
 TEST(ArtifactBundleLifecycleTest, RejectsEmptyAndDuplicateNames) {
@@ -40,14 +87,11 @@ TEST(ArtifactBundleLifecycleTest, RejectsEmptyAndDuplicateNames) {
 TEST(ArtifactBundleLifecycleTest, WritesUnclosedBundle) {
   fincore::artifact_bundle bundle;
   bundle.add("a.txt", "alpha");
-  const auto directory =
-      std::filesystem::current_path() / "i8-open-bundle";
-  std::error_code error;
-  std::filesystem::remove_all(directory, error);
-  fincore::write_artifact_bundle(bundle, directory);
-  EXPECT_TRUE(std::filesystem::exists(directory / "a.txt"));
-  EXPECT_TRUE(std::filesystem::exists(directory / ".fincore-manifest.json"));
-  std::filesystem::remove_all(directory, error);
+  const scoped_temp_dir open_dir{"fincore_i8_open_bundle"};
+  fincore::write_artifact_bundle(bundle, open_dir.dir);
+  EXPECT_TRUE(std::filesystem::exists(open_dir.dir / "a.txt"));
+  EXPECT_TRUE(
+      std::filesystem::exists(open_dir.dir / ".fincore-manifest.json"));
 }
 
 TEST(OperationSpecTest, ImplementationFingerprintUsesKernelSymbol) {

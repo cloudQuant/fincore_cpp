@@ -4,13 +4,23 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <string>
+#include <string_view>
+
+#if defined(_WIN32)
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -40,6 +50,40 @@ std::string read_text(const std::filesystem::path& path) {
                        std::istreambuf_iterator<char>()};
 }
 
+std::uint64_t current_process_id() noexcept {
+#if defined(_WIN32)
+    return static_cast<std::uint64_t>(_getpid());
+#else
+    return static_cast<std::uint64_t>(::getpid());
+#endif
+}
+
+struct scoped_temp_dir {
+    std::filesystem::path dir;
+
+    explicit scoped_temp_dir(const std::string_view prefix) {
+        static std::atomic<std::uint64_t> counter{0U};
+        const auto ticks = static_cast<std::uint64_t>(
+            std::chrono::steady_clock::now().time_since_epoch().count());
+        const auto seq = counter.fetch_add(1U, std::memory_order_relaxed);
+        dir = std::filesystem::temp_directory_path() /
+              (std::string{prefix} + "_" +
+               std::to_string(current_process_id()) + "_" +
+               std::to_string(ticks) + "_" + std::to_string(seq));
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+        std::filesystem::create_directories(dir, ec);
+    }
+
+    ~scoped_temp_dir() {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+
+    scoped_temp_dir(const scoped_temp_dir&) = delete;
+    scoped_temp_dir& operator=(const scoped_temp_dir&) = delete;
+};
+
 }  // namespace
 
 TEST(RiskReportSerialization, DictProjectionMatchesNativeReportFields) {
@@ -63,9 +107,8 @@ TEST(RiskReportSerialization, DictProjectionMatchesNativeReportFields) {
 
 TEST(RiskReportSerialization, WriteJsonRoundTripsDeterministically) {
     const auto report = sample_report();
-    const auto path = std::filesystem::temp_directory_path() /
-                      "fincore_risk_report_serialization_test.json";
-    std::filesystem::remove(path);
+    const scoped_temp_dir temp_root{"fincore_risk_report_test"};
+    const auto path = temp_root.dir / "report_1.json";
     const auto returned = report.write_json(path);
     EXPECT_EQ(returned, path);
     const std::string first = read_text(path);
@@ -74,12 +117,9 @@ TEST(RiskReportSerialization, WriteJsonRoundTripsDeterministically) {
     EXPECT_EQ(first.back(), '\n');
     EXPECT_EQ(report.to_json(), report.to_json());
 
-    const auto second_path = std::filesystem::temp_directory_path() /
-                             "fincore_risk_report_serialization_test_2.json";
+    const auto second_path = temp_root.dir / "report_2.json";
     static_cast<void>(report.write_json(second_path));
     EXPECT_EQ(read_text(second_path), first);
-    std::filesystem::remove(path);
-    std::filesystem::remove(second_path);
 }
 
 TEST(RiskReportSerialization, RejectsNonFiniteValuesAsStructuredErrors) {
@@ -87,9 +127,8 @@ TEST(RiskReportSerialization, RejectsNonFiniteValuesAsStructuredErrors) {
     report.forecast_events[0].forecast =
         std::numeric_limits<double>::quiet_NaN();
     EXPECT_THROW(static_cast<void>(report.to_dict()), fincore::fincore_error);
-    const auto path = std::filesystem::temp_directory_path() /
-                      "fincore_risk_report_serialization_test_bad.json";
-    std::filesystem::remove(path);
+    const scoped_temp_dir temp_root{"fincore_risk_report_bad_test"};
+    const auto path = temp_root.dir / "report_bad.json";
     EXPECT_THROW(static_cast<void>(report.write_json(path)),
                  fincore::fincore_error);
     EXPECT_FALSE(std::filesystem::exists(path));
