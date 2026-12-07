@@ -36,6 +36,15 @@ struct aligned_series {
     std::vector<double> realized;
 };
 
+bool has_duplicate_timestamps(const std::vector<timestamp>& index) {
+    if (index.size() < 2U) {
+        return false;
+    }
+    std::vector<timestamp> sorted(index.begin(), index.end());
+    std::sort(sorted.begin(), sorted.end());
+    return std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end();
+}
+
 aligned_series align_finite_pairs(const dataframe& forecast,
                                   const dataframe& realized,
                                   const std::string_view forecast_column,
@@ -43,6 +52,11 @@ aligned_series align_finite_pairs(const dataframe& forecast,
     if (forecast_column.find('\0') != std::string_view::npos ||
         realized_column.find('\0') != std::string_view::npos) {
         throw input_error{"column name must not contain an embedded NUL"};
+    }
+    if (has_duplicate_timestamps(forecast.get_index()) ||
+        has_duplicate_timestamps(realized.get_index())) {
+        throw input_error{
+            "forecast and realized must not contain duplicate timestamps"};
     }
     const auto aligned = align_on_common_index(forecast, forecast_column,
                                                realized, realized_column);
@@ -56,6 +70,11 @@ aligned_series align_finite_pairs(const dataframe& forecast,
         if (std::isnan(forecast_values[position]) ||
             std::isnan(realized_values[position])) {
             continue;
+        }
+        if (!std::isfinite(forecast_values[position]) ||
+            !std::isfinite(realized_values[position])) {
+            throw input_error{
+                "forecast and realized must not contain infinite values"};
         }
         result.index.push_back(aligned.first.get_index()[position]);
         result.forecast.push_back(forecast_values[position]);
@@ -97,14 +116,21 @@ std::string digest_of(const aligned_series& series) {
 }
 
 double linear_quantile(std::vector<double> values, const double q) {
-    if (values.empty()) {
+    if (values.empty() || !std::isfinite(q) || q < 0.0 || q > 1.0) {
         return nan;
+    }
+    for (const double value : values) {
+        if (!std::isfinite(value)) {
+            return nan;
+        }
     }
     std::sort(values.begin(), values.end());
     const double virtual_index =
-        static_cast<double>(values.size() - 1) * q;
-    const auto lower = static_cast<std::size_t>(std::floor(virtual_index));
-    const auto upper = static_cast<std::size_t>(std::ceil(virtual_index));
+        static_cast<double>(values.size() - 1U) * q;
+    const auto lower = std::min(
+        static_cast<std::size_t>(std::floor(virtual_index)), values.size() - 1U);
+    const auto upper = std::min(
+        static_cast<std::size_t>(std::ceil(virtual_index)), values.size() - 1U);
     if (lower == upper) {
         return values[lower];
     }
@@ -182,6 +208,13 @@ std::size_t binomial_quantile(const double probability, const std::size_t n,
 double kupiec_lr(const std::size_t observations,
                  const std::size_t exceptions,
                  const double confidence_level) {
+    if (!std::isfinite(confidence_level) ||
+        !(confidence_level > 0.0 && confidence_level < 1.0)) {
+        throw input_error{"confidence_level must be in (0, 1)"};
+    }
+    if (exceptions > observations) {
+        throw input_error{"exceptions must not exceed observations"};
+    }
     if (observations == 0U) {
         return 0.0;
     }
@@ -231,8 +264,13 @@ risk_backtest_result backtest_var(
     const double confidence_level, const double significance,
     const std::string_view forecast_column,
     const std::string_view realized_column) {
-    if (!(confidence_level > 0.0 && confidence_level < 1.0)) {
+    if (!std::isfinite(confidence_level) ||
+        !(confidence_level > 0.0 && confidence_level < 1.0)) {
         throw input_error{"confidence_level must be in (0, 1)"};
+    }
+    if (!std::isfinite(significance) ||
+        !(significance > 0.0 && significance < 1.0)) {
+        throw input_error{"significance must be in (0, 1)"};
     }
     const auto series =
         align_finite_pairs(forecast, realized, forecast_column,
@@ -290,7 +328,8 @@ risk_backtest_result backtest_es(
     const double confidence_level, const std::size_t n_bootstrap,
     const std::uint64_t seed, const std::string_view forecast_column,
     const std::string_view realized_column) {
-    if (!(confidence_level > 0.0 && confidence_level < 1.0)) {
+    if (!std::isfinite(confidence_level) ||
+        !(confidence_level > 0.0 && confidence_level < 1.0)) {
         throw input_error{"confidence_level must be in (0, 1)"};
     }
     const auto series =
@@ -325,9 +364,7 @@ risk_backtest_result backtest_es(
     for (std::size_t sample_index = 0; sample_index < n_bootstrap;
          ++sample_index) {
         double total = 0.0;
-        if (tail.empty()) {
-            total = 0.0;
-        } else {
+        if (!tail.empty()) {
             for (std::size_t draw = 0; draw < tail.size(); ++draw) {
                 total += tail[pick(engine)];
             }
@@ -335,17 +372,20 @@ risk_backtest_result backtest_es(
         }
         boot_means.push_back(total);
     }
-    double boot_mean = 0.0;
-    for (const double value : boot_means) {
-        boot_mean += value;
+    double boot_std = 0.0;
+    if (!boot_means.empty()) {
+        double boot_mean = 0.0;
+        for (const double value : boot_means) {
+            boot_mean += value;
+        }
+        boot_mean /= static_cast<double>(boot_means.size());
+        double boot_variance = 0.0;
+        for (const double value : boot_means) {
+            boot_variance += (value - boot_mean) * (value - boot_mean);
+        }
+        boot_variance /= static_cast<double>(boot_means.size());
+        boot_std = std::sqrt(boot_variance);
     }
-    boot_mean /= static_cast<double>(boot_means.size());
-    double boot_variance = 0.0;
-    for (const double value : boot_means) {
-        boot_variance += (value - boot_mean) * (value - boot_mean);
-    }
-    boot_variance /= static_cast<double>(boot_means.size());
-    const double boot_std = std::sqrt(boot_variance);
     const double z_score =
         boot_std > 0.0 ? (realized_es - forecast_es) / boot_std : 0.0;
     return {risk_backtest_method::es,
@@ -403,9 +443,19 @@ std::string basel_traffic_light(const std::size_t exceptions,
 double es_calibration_score(const double forecast_es,
                             const std::span<const double> realized,
                             const double confidence_level) {
+    if (!std::isfinite(confidence_level) ||
+        !(confidence_level > 0.0 && confidence_level < 1.0)) {
+        throw input_error{"confidence_level must be in (0, 1)"};
+    }
+    if (!std::isfinite(forecast_es) || realized.empty()) {
+        return nan;
+    }
     const double threshold = linear_quantile(
         std::vector<double>(realized.begin(), realized.end()),
         1.0 - confidence_level);
+    if (!std::isfinite(threshold)) {
+        return nan;
+    }
     double total = 0.0;
     std::size_t count = 0U;
     for (const double value : realized) {

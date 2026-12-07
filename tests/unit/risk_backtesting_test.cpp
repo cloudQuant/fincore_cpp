@@ -147,4 +147,58 @@ TEST(RiskBacktesting, CalibrationHelpersMatchPythonOracle) {
                 4.333333333333334, 1e-12);
 }
 
+TEST(RiskBacktesting, RejectsDuplicateTimestampsInfinitiesInvalidDomainsAndZeroBootstrap) {
+    // 1. Duplicate timestamps must throw input_error (matching Python fincore).
+    const auto ts0 = fincore::utc_timestamp(2021, 1, 1);
+    const auto ts1 = fincore::utc_timestamp(2021, 1, 2);
+    const auto dup_forecast =
+        fincore::make_series({ts0, ts0, ts1}, "forecast", {-0.02, -0.02, -0.02});
+    const auto clean_realized =
+        fincore::make_series({ts0, ts1}, "realized", {-0.01, -0.03});
+    EXPECT_THROW(static_cast<void>(fincore::backtest_var(
+                     dup_forecast, clean_realized, 0.99, 0.05)),
+                 fincore::input_error);
+
+    // 2. Infinite values must throw input_error rather than distorting ES means.
+    const auto inf_realized = fincore::make_series(
+        {ts0, ts1}, "realized",
+        {-0.01, std::numeric_limits<double>::infinity()});
+    const auto clean_forecast =
+        fincore::make_series({ts0, ts1}, "forecast", {-0.02, -0.02});
+    EXPECT_THROW(static_cast<void>(fincore::backtest_es(
+                     clean_forecast, inf_realized, 0.975, 10U, 42U)),
+                 fincore::input_error);
+
+    // 3. kupiec_lr and backtest_var significance domain validation.
+    EXPECT_THROW(static_cast<void>(fincore::kupiec_lr(10, 11, 0.99)),
+                 fincore::input_error);
+    EXPECT_THROW(static_cast<void>(fincore::kupiec_lr(10, 1, 1.0)),
+                 fincore::input_error);
+    EXPECT_THROW(static_cast<void>(fincore::backtest_var(
+                     backtest_forecast(10, -0.012), backtest_realized(10), 0.99,
+                     0.0)),
+                 fincore::input_error);
+    EXPECT_THROW(static_cast<void>(fincore::backtest_var(
+                     backtest_forecast(10, -0.012), backtest_realized(10), 0.99,
+                     1.0)),
+                 fincore::input_error);
+
+    // 4. backtest_es with n_bootstrap == 0 yields finite z_score == 0.0 (no 0/0 NaN).
+    const auto zero_boot = fincore::backtest_es(
+        backtest_forecast(50, -0.012), backtest_realized(50), 0.95, 0U, 42U);
+    EXPECT_DOUBLE_EQ(zero_boot.diagnostics.at("z_score"), 0.0);
+
+    // 5. es_calibration_score safely handles NaN without std::sort UB and rejects invalid confidence_level.
+    const std::vector<double> with_nan{
+        -0.05, std::numeric_limits<double>::quiet_NaN(), 0.01, -0.02};
+    EXPECT_TRUE(std::isnan(fincore::es_calibration_score(-0.03, with_nan, 0.95)));
+    const std::vector<double> empty_realized{};
+    EXPECT_TRUE(
+        std::isnan(fincore::es_calibration_score(-0.03, empty_realized, 0.95)));
+    const std::vector<double> sample{-0.05, -0.02, 0.01};
+    EXPECT_THROW(
+        static_cast<void>(fincore::es_calibration_score(-0.03, sample, 1.2)),
+        fincore::input_error);
+}
+
 }  // namespace
