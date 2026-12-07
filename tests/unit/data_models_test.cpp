@@ -245,6 +245,17 @@ TEST(DataSnapshotTest, CanonicalCsvIncludesIndexAndColumns) {
   EXPECT_NE(csv.find("1577923200000000000,100.0,"), std::string::npos);
   EXPECT_EQ(csv.back(), '\n');
   EXPECT_EQ(csv, fincore::canonical_dataframe_csv(frame));
+
+  // Verify unsigned 64-bit values > INT64_MAX do not wrap to negative signed ints.
+  fincore::dataframe u64_frame;
+  u64_frame.load_index(std::vector<fincore::timestamp>{
+      fincore::utc_timestamp(2020, 1, 2)});
+  u64_frame.load_column<unsigned long long>(
+      "big_id", std::vector<unsigned long long>{18446744073709551615ULL},
+      hmdf::nan_policy::dont_pad_with_nans);
+  const std::string u64_csv = fincore::canonical_dataframe_csv(u64_frame);
+  EXPECT_NE(u64_csv.find(",18446744073709551615\n"), std::string::npos);
+  EXPECT_EQ(u64_csv.find(",-1\n"), std::string::npos);
 }
 
 }  // namespace

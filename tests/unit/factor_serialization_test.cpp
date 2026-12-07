@@ -327,6 +327,37 @@ TEST(FactorSerialization, RejectsDeepNestingOverlongUtf8SurrogatesAndControlChar
         EXPECT_THROW(static_cast<void>(fincore::parse_json_value("\"" + bad + "\"")),
                      fincore::input_error);
     }
+
+    // 5. deserialize_factor_model rejects negative loss counts, out-of-range ints, and non-numeric losses with input_error.
+    const auto base = fincore::serializable_value(tiny_model());
+    {
+        auto bad_count = base.as_object();
+        auto loss = bad_count.at("loss_report").as_object();
+        loss["input_count"] = fincore::factor_value{static_cast<std::int64_t>(-1)};
+        bad_count["loss_report"] = fincore::factor_value{std::move(loss)};
+        EXPECT_THROW(static_cast<void>(fincore::deserialize_factor_model(
+                         fincore::to_json_string(fincore::factor_value{std::move(bad_count)}))),
+                     fincore::input_error);
+    }
+    {
+        auto bad_loss_type = base.as_object();
+        auto loss = bad_loss_type.at("loss_report").as_object();
+        loss["total_loss"] = fincore::factor_value{"not-a-number"};
+        bad_loss_type["loss_report"] = fincore::factor_value{std::move(loss)};
+        EXPECT_THROW(static_cast<void>(fincore::deserialize_factor_model(
+                         fincore::to_json_string(fincore::factor_value{std::move(bad_loss_type)}))),
+                     fincore::input_error);
+    }
+    {
+        auto bad_int = base.as_object();
+        auto cfg = bad_int.at("config").as_object();
+        cfg["turnover_periods"] = fincore::factor_value::array_type{
+            fincore::factor_value{5'000'000'000LL}};
+        bad_int["config"] = fincore::factor_value{std::move(cfg)};
+        EXPECT_THROW(static_cast<void>(fincore::deserialize_factor_model(
+                         fincore::to_json_string(fincore::factor_value{std::move(bad_int)}))),
+                     fincore::input_error);
+    }
 }
 
 }  // namespace

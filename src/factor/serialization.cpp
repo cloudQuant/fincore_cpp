@@ -185,6 +185,35 @@ std::int64_t read_integer(const factor_value& value) {
     throw input_error{"serialized factor model expected an integer"};
 }
 
+std::size_t read_non_negative_size(const factor_value& value) {
+    const std::int64_t raw = read_integer(value);
+    if (raw < 0 || static_cast<std::uint64_t>(raw) >
+                       static_cast<std::uint64_t>(
+                           std::numeric_limits<std::size_t>::max())) {
+        throw input_error{"serialized factor model expected a non-negative count"};
+    }
+    return static_cast<std::size_t>(raw);
+}
+
+int read_bounded_int(const factor_value& value) {
+    const std::int64_t raw = read_integer(value);
+    if (raw < std::numeric_limits<int>::min() ||
+        raw > std::numeric_limits<int>::max()) {
+        throw input_error{"serialized factor model integer is out of range"};
+    }
+    return static_cast<int>(raw);
+}
+
+double read_number(const factor_value& value) {
+    if (value.is_number()) {
+        return value.as_number();
+    }
+    if (value.is_integer()) {
+        return static_cast<double>(value.as_integer());
+    }
+    throw input_error{"serialized factor model expected a number"};
+}
+
 std::string read_string(const factor_value& value) {
     if (value.is_string()) {
         return value.as_string();
@@ -209,7 +238,7 @@ std::vector<int> read_integers(const factor_value& value) {
     }
     std::vector<int> result;
     for (const factor_value& item : value.as_array()) {
-        result.push_back(static_cast<int>(read_integer(item)));
+        result.push_back(read_bounded_int(item));
     }
     return result;
 }
@@ -240,19 +269,19 @@ factor_analysis_config read_config(const factor_value& value) {
 
 factor_loss_report read_loss_report(const factor_value& value) {
     factor_loss_report report;
-    report.input_count =
-        static_cast<std::size_t>(read_integer(require_key(value, "input_count")));
-    report.finite_factor_count = static_cast<std::size_t>(
-        read_integer(require_key(value, "finite_factor_count")));
-    report.forward_returns_count = static_cast<std::size_t>(
-        read_integer(require_key(value, "forward_returns_count")));
+    report.input_count = read_non_negative_size(require_key(value, "input_count"));
+    report.finite_factor_count =
+        read_non_negative_size(require_key(value, "finite_factor_count"));
+    report.forward_returns_count =
+        read_non_negative_size(require_key(value, "forward_returns_count"));
     report.binning_count =
-        static_cast<std::size_t>(read_integer(require_key(value, "binning_count")));
-    report.factor_input_loss = require_key(value, "factor_input_loss").as_number();
+        read_non_negative_size(require_key(value, "binning_count"));
+    report.factor_input_loss =
+        read_number(require_key(value, "factor_input_loss"));
     report.forward_returns_loss =
-        require_key(value, "forward_returns_loss").as_number();
-    report.binning_loss = require_key(value, "binning_loss").as_number();
-    report.total_loss = require_key(value, "total_loss").as_number();
+        read_number(require_key(value, "forward_returns_loss"));
+    report.binning_loss = read_number(require_key(value, "binning_loss"));
+    report.total_loss = read_number(require_key(value, "total_loss"));
     return report;
 }
 

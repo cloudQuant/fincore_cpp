@@ -4,10 +4,12 @@
 #include <fincore/detail/json.hpp>
 #include <fincore/errors.hpp>
 
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <sstream>
 #include <string>
+#include <type_traits>
 #include <typeindex>
 #include <utility>
 
@@ -45,7 +47,16 @@ std::string float_field(const double value) {
 
 template <typename T>
 std::string integral_field(const T value) {
-  return std::to_string(static_cast<std::int64_t>(value));
+  char buffer[32];
+  if constexpr (std::is_signed_v<T>) {
+    const auto conv = std::to_chars(
+        buffer, buffer + sizeof(buffer), static_cast<std::int64_t>(value));
+    return std::string(buffer, static_cast<std::size_t>(conv.ptr - buffer));
+  } else {
+    const auto conv = std::to_chars(
+        buffer, buffer + sizeof(buffer), static_cast<std::uint64_t>(value));
+    return std::string(buffer, static_cast<std::size_t>(conv.ptr - buffer));
+  }
 }
 
 std::string column_value(const dataframe& frame, const std::string& name,
