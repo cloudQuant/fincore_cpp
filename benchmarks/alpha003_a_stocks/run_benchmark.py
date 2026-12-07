@@ -211,6 +211,10 @@ def host_identity(cpp_exe: Path) -> dict[str, Any]:
 compare_results = html_report.compare_reports
 
 
+def _is_real_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def medians(values: list[float]) -> float | None:
     return float(statistics.median(values)) if values else None
 
@@ -218,7 +222,7 @@ def medians(values: list[float]) -> float | None:
 def collect_timings(run_dir: Path) -> dict[str, float]:
     payload = html_report.read_report(run_dir / html_report.REPORT_FILENAME)
     return {key: float(value) for key, value in payload["timings"].items()
-            if key.endswith("_seconds") and isinstance(value, (float, int))
+            if key.endswith("_seconds") and _is_real_number(value)
             and math.isfinite(value)}
 
 
@@ -273,8 +277,7 @@ def _sample_summary(values: list[float]) -> dict[str, Any]:
 
 
 def _valid_wall(value: Any) -> bool:
-    return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value) and value >= 0)
+    return _is_real_number(value) and math.isfinite(value) and value >= 0
 
 
 class _ComparisonPayloadParser(HTMLParser):
@@ -354,7 +357,7 @@ def _json_script_text(payload: dict[str, Any]) -> str:
 
 
 def _number(value: Any, digits: int = 4) -> str:
-    if not isinstance(value, (int, float)) or not math.isfinite(value):
+    if not _is_real_number(value) or not math.isfinite(value):
         return "—"
     return f"{value:.{digits}f}"
 
@@ -395,7 +398,7 @@ def _render_comparison_html(report: dict[str, Any]) -> str:
     for engine in ("python", "cpp"):
         sample = sample_summary[engine]
         iqr_ratio = sample.get("iqr_over_median")
-        ratio_text = (f"{100 * iqr_ratio:.2f}%" if isinstance(iqr_ratio, (int, float))
+        ratio_text = (f"{100 * iqr_ratio:.2f}%" if _is_real_number(iqr_ratio)
                       and math.isfinite(iqr_ratio) else "unavailable")
         sampling_rows.append(
             f"<tr><td>{html_escape(engine)}</td>"

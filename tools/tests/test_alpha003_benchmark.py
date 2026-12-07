@@ -279,6 +279,30 @@ class CampaignTests(unittest.TestCase):
             self.assertEqual({path.name for path in args.results_dir.iterdir()},
                              {"comparison.html", "python", "cpp"})
 
+    def test_boolean_values_are_excluded_from_timings_and_number_formatting(self) -> None:
+        self.assertEqual(runner._number(True), "—")
+        self.assertEqual(runner._number(False), "—")
+        self.assertEqual(runner._number(1.25, 2), "1.25")
+        self.assertFalse(runner._valid_wall(True))
+        self.assertFalse(runner._valid_wall(False))
+
+        with tempfile.TemporaryDirectory() as temporary:
+            run_dir = Path(temporary)
+            with mock.patch.object(
+                runner.html_report,
+                "read_report",
+                return_value={
+                    "timings": {
+                        "load_seconds": 0.25,
+                        "flag_seconds": True,
+                        "zero_bool_seconds": False,
+                        "peak_memory_bytes": 4096,
+                    }
+                },
+            ):
+                timings = runner.collect_timings(run_dir)
+            self.assertEqual(timings, {"load_seconds": 0.25})
+
 
 if __name__ == "__main__":
     unittest.main()

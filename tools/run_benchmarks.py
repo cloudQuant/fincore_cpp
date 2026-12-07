@@ -492,7 +492,7 @@ def compare_results(current: dict[str, Any], baseline: dict[str, Any]) -> dict[s
                 case_reasons.append("native run status is not PASS")
             for label, value in (("current", current_native), ("baseline", baseline_native)):
                 repeats = value.get("repeats")
-                if not isinstance(repeats, int) or repeats < 7:
+                if isinstance(repeats, bool) or not isinstance(repeats, int) or repeats < 7:
                     case_reasons.append(f"{label} run has fewer than 7 repeats")
                     continue
                 case_reasons.extend(

@@ -97,10 +97,18 @@ def sha256_file(path: str | os.PathLike[str]) -> str:
     return digest.hexdigest()
 
 
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_real_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def validate_pair_count(pair_count: int) -> str:
     """Return the mode; only 5 development pairs or even formal batches are valid."""
 
-    if isinstance(pair_count, bool) or not isinstance(pair_count, int):
+    if not _is_int(pair_count):
         raise ValueError("pairs must be an integer")
     if pair_count == 5:
         return "DEVELOPMENT_ONLY"
@@ -177,11 +185,7 @@ def _validate_semantic_values(values: Any, label: str) -> None:
         raise CampaignError(f"{label} must be a full semantic_values array")
     if any(
         value is not None
-        and (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(float(value))
-        )
+        and (not _is_real_number(value) or not math.isfinite(float(value)))
         for value in values
     ):
         raise CampaignError(f"{label} must contain only finite numbers or null NaN markers")
@@ -209,8 +213,7 @@ def _validate_timing_samples(payload: dict[str, Any], case_name: str) -> None:
         if not isinstance(samples, list) or len(samples) != INNER_REPEATS:
             raise CampaignError(f"measurement {name} must contain {INNER_REPEATS} timing samples")
         if any(
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
+            not _is_real_number(value)
             or not math.isfinite(float(value))
             or value < 0
             for value in samples
@@ -228,8 +231,7 @@ def _validate_timing_samples(payload: dict[str, Any], case_name: str) -> None:
         for field, value in expected.items():
             actual = summary.get(field)
             if (
-                isinstance(actual, bool)
-                or not isinstance(actual, (int, float))
+                not _is_real_number(actual)
                 or not math.isfinite(float(actual))
                 or not math.isclose(float(actual), value, rel_tol=1e-12, abs_tol=1e-12)
             ):
@@ -267,7 +269,7 @@ def validate_benchmark_result(payload: dict[str, Any], case_name: str) -> None:
         raise CampaignError(f"benchmark correctness checks failed: {failed_checks}")
     _validate_timing_samples(payload, case_name)
     rss_peak = payload.get("rss_peak_mb")
-    if isinstance(rss_peak, bool) or not isinstance(rss_peak, (int, float)) or rss_peak < 0:
+    if not _is_real_number(rss_peak) or not math.isfinite(float(rss_peak)) or rss_peak < 0:
         raise CampaignError("benchmark RSS peak is missing or invalid")
     allocation = payload.get("allocation_instrumentation")
     if not isinstance(allocation, dict) or allocation.get("enabled") is not False:
@@ -280,7 +282,7 @@ def validate_benchmark_result(payload: dict[str, Any], case_name: str) -> None:
     if case_name in RETURNS_CASES:
         values = details.get("semantic_values")
         count = details.get("output_count")
-        if not isinstance(values, list) or not isinstance(count, int) or isinstance(count, bool):
+        if not isinstance(values, list) or not _is_int(count):
             raise CampaignError("returns benchmark lacks full semantic_values/output_count")
         if count != len(values):
             raise CampaignError("returns output_count does not match semantic_values length")
@@ -347,11 +349,7 @@ def validate_benchmark_result(payload: dict[str, Any], case_name: str) -> None:
             for value in values:
                 if value is None or value in ("inf", "-inf"):
                     continue
-                if (
-                    isinstance(value, bool)
-                    or not isinstance(value, (int, float))
-                    or not math.isfinite(float(value))
-                ):
+                if not _is_real_number(value) or not math.isfinite(float(value)):
                     raise CampaignError(
                         f"rolling-engine metric {metric_name} has an invalid semantic value"
                     )
@@ -383,7 +381,7 @@ def _semantic_equal(left: Any, right: Any, path: str = "details") -> tuple[bool,
         return (left is right, None if left is right else path, 0.0)
     if left is None or right is None:
         return (left is right, None if left is right else path, 0.0)
-    if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+    if _is_real_number(left) and _is_real_number(right):
         if not math.isfinite(float(left)) or not math.isfinite(float(right)):
             return False, path, math.inf
         error = abs(float(left) - float(right))
@@ -593,16 +591,13 @@ def _run_one(
     if (
         measured.command != tuple(command)
         or measured.affinity_method != "inherited_parent_affinity_before_create_process"
-        or isinstance(measured.wall_seconds, bool)
-        or not isinstance(measured.wall_seconds, (int, float))
+        or not _is_real_number(measured.wall_seconds)
         or not math.isfinite(measured.wall_seconds)
         or measured.wall_seconds <= 0.0
-        or isinstance(measured.cpu_seconds, bool)
-        or not isinstance(measured.cpu_seconds, (int, float))
+        or not _is_real_number(measured.cpu_seconds)
         or not math.isfinite(measured.cpu_seconds)
         or measured.cpu_seconds < 0.0
-        or isinstance(measured.peak_working_set_bytes, bool)
-        or not isinstance(measured.peak_working_set_bytes, int)
+        or not _is_int(measured.peak_working_set_bytes)
         or measured.peak_working_set_bytes < 0
         or type(measured.cpu_index) is not int
         or measured.cpu_index != cpu_index
@@ -660,6 +655,14 @@ def _case_summary(
     if len(reference) != len(candidate) or len(reference) != pairs:
         case_report["status"] = "INCOMPLETE"
         return
+    for run in [*reference, *candidate]:
+        m = run["measurement"]
+        if (
+            not _is_real_number(m.get("wall_seconds"))
+            or not _is_real_number(m.get("cpu_seconds"))
+            or not _is_int(m.get("peak_working_set_bytes"))
+        ):
+            raise CampaignError("measured run contains non-numeric or boolean metrics")
     reference_wall = [float(run["measurement"]["wall_seconds"]) for run in reference]
     candidate_wall = [float(run["measurement"]["wall_seconds"]) for run in candidate]
     reference_cpu = [float(run["measurement"]["cpu_seconds"]) for run in reference]
@@ -672,6 +675,14 @@ def _case_summary(
     if case_name == "rolling-engine":
         scoring_scope = _ROLLING_SCORING_SCOPE
         scoring_timing_field = _ROLLING_SCORING_FIELD
+        for run in [*reference, *candidate]:
+            compute_median = (
+                run.get("benchmark_timing_summaries_ms", {})
+                .get("compute", {})
+                .get("median_ms")
+            )
+            if not _is_real_number(compute_median):
+                raise CampaignError("rolling-engine compute median_ms must be numeric")
         reference_scores = [
             float(run["benchmark_timing_summaries_ms"]["compute"]["median_ms"])
             for run in reference
@@ -792,11 +803,10 @@ def run_campaign(
     for label, commit in (("reference", reference_commit), ("candidate", candidate_commit)):
         if not isinstance(commit, str) or not _COMMIT_RE.fullmatch(commit):
             raise ValueError(f"{label}_commit must be a full 40-64 character git commit hash")
-    if isinstance(cpu_index, bool) or not isinstance(cpu_index, int) or cpu_index < 0:
+    if not _is_int(cpu_index) or cpu_index < 0:
         raise ValueError("cpu must be a non-negative logical CPU index")
     if (
-        isinstance(timeout, bool)
-        or not isinstance(timeout, (int, float))
+        not _is_real_number(timeout)
         or not math.isfinite(timeout)
         or timeout <= 0
     ):

@@ -746,7 +746,9 @@ def verify_consistency(ctx: dict[str, Any], cpp: dict[str, Any]) -> list[dict[st
     py_pf_metrics: dict[str, float] = {}
     for sec in py_pf_doc.sections:
         for mk, mv in sec.metrics.items():
-            if isinstance(mv, (int, float, np.floating, np.integer)):
+            if not isinstance(mv, (bool, np.bool_)) and isinstance(
+                mv, (int, float, np.floating, np.integer)
+            ):
                 py_pf_metrics[mk] = float(mv)
     cpp_pf_metrics_flat = {k.split(".", 1)[1]: v for k, v in cpf["report_metrics"].items() if v is not None}
     shared_pf_keys = [
@@ -1449,8 +1451,9 @@ def run_alpha003_paired(
                 if not comp.get("all_pass", False):
                     raise AssertionError(f"Alpha003 8-table HTML parity failed: {comp}")
                 for chk in comp.get("checks", []):
-                    if isinstance(chk.get("max_abs_diff"), (int, float)):
-                        parity_max_diff = max(parity_max_diff, float(chk["max_abs_diff"]))
+                    diff_val = chk.get("max_abs_diff")
+                    if not isinstance(diff_val, bool) and isinstance(diff_val, (int, float)):
+                        parity_max_diff = max(parity_max_diff, float(diff_val))
                 if not is_warmup:
                     py_walls.append(w_pair["A"])
                     cpp_walls.append(w_pair["B"])

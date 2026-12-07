@@ -565,6 +565,44 @@ class CampaignTests(unittest.TestCase):
                     self.assertIsNone(payload)
                     self.assertIn("process measurement", record["error"])
 
+    def test_boolean_metrics_in_case_summary_and_validation_are_rejected(self) -> None:
+        self.assertFalse(paired._is_int(True))
+        self.assertFalse(paired._is_int(False))
+        self.assertFalse(paired._is_real_number(True))
+        self.assertFalse(paired._is_real_number(False))
+        with self.assertRaises(ValueError):
+            paired.validate_pair_count(True)
+
+        bad_rss = benchmark_result()
+        bad_rss["rss_peak_mb"] = True
+        with self.assertRaisesRegex(paired.CampaignError, "RSS peak"):
+            paired.validate_benchmark_result(bad_rss, "scalar-sharpe")
+
+        bad_runs = [
+            {
+                "phase": "measured",
+                "side": "reference",
+                "measurement": {
+                    "wall_seconds": True,
+                    "cpu_seconds": 0.5,
+                    "peak_working_set_bytes": 1024,
+                },
+            },
+            {
+                "phase": "measured",
+                "side": "candidate",
+                "measurement": {
+                    "wall_seconds": 1.0,
+                    "cpu_seconds": 0.5,
+                    "peak_working_set_bytes": 1024,
+                },
+            },
+        ]
+        with self.assertRaisesRegex(paired.CampaignError, "boolean metrics"):
+            paired._case_summary(
+                {"runs": bad_runs}, pairs=1, mode="DEVELOPMENT_ONLY", case_name="scalar-sharpe"
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
