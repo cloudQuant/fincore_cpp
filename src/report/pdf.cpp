@@ -64,13 +64,13 @@ std::string encode_text(const std::string_view text) {
         }
         std::uint32_t code_point = 0U;
         std::size_t length = 0U;
-        if ((character & 0xE0U) == 0xC0U) {
+        if (character >= 0xC2U && character <= 0xDFU) {
             code_point = character & 0x1FU;
             length = 2U;
-        } else if ((character & 0xF0U) == 0xE0U) {
+        } else if (character >= 0xE0U && character <= 0xEFU) {
             code_point = character & 0x0FU;
             length = 3U;
-        } else if ((character & 0xF8U) == 0xF0U) {
+        } else if (character >= 0xF0U && character <= 0xF4U) {
             code_point = character & 0x07U;
             length = 4U;
         } else {
@@ -92,7 +92,11 @@ std::string encode_text(const std::string_view text) {
             }
             code_point = (code_point << 6U) | (continuation & 0x3FU);
         }
-        if (!valid) {
+        if (!valid ||
+            (length == 3U && code_point < 0x800U) ||
+            (length == 4U && code_point < 0x10000U) ||
+            (code_point >= 0xD800U && code_point <= 0xDFFFU) ||
+            code_point > 0x10FFFFU) {
             output.push_back('?');
             ++position;
             continue;

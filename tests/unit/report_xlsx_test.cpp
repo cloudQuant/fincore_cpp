@@ -244,6 +244,36 @@ TEST(ReportXlsx,
     EXPECT_NE(workbook.find("&apos;@HYPERLINK"), std::string::npos);
     EXPECT_NE(workbook.find("&apos;-unit"), std::string::npos);
     EXPECT_NE(workbook.find("<v>-12.5</v>"), std::string::npos);
+
+    fincore::report_document newline_pipe_doc;
+    newline_pipe_doc.domain = "security";
+    newline_pipe_doc.title = "Newline and Pipe Formula Neutralization";
+    fincore::report_section sec;
+    sec.key = "sec";
+    fincore::report_table tbl;
+    tbl.key = "tbl";
+    tbl.columns = {"a", "b", "c", "d"};
+    tbl.rows = {{fincore::report_cell::text_cell("\n=SUM(1,2)"),
+                 fincore::report_cell::text_cell(" \n\t =CMD()"),
+                 fincore::report_cell::text_cell("|calc"),
+                 fincore::report_cell::text_cell("   |pipe")}};
+    sec.tables = {tbl};
+    newline_pipe_doc.sections = {sec};
+    const std::string hardened = fincore::render_xlsx(newline_pipe_doc);
+    EXPECT_NE(hardened.find("&apos;\n=SUM(1,2)"), std::string::npos);
+    EXPECT_NE(hardened.find("&apos; \n\t =CMD()"), std::string::npos);
+    EXPECT_NE(hardened.find("&apos;|calc"), std::string::npos);
+    EXPECT_NE(hardened.find("&apos;   |pipe"), std::string::npos);
+
+    fincore::report_document too_many_sheets;
+    too_many_sheets.domain = "zip-bounds";
+    too_many_sheets.title = "ZIP32 Entry Overflow";
+    too_many_sheets.sections.resize(65532U);
+    for (std::size_t idx = 0U; idx < too_many_sheets.sections.size(); ++idx) {
+        too_many_sheets.sections[idx].key = "s" + std::to_string(idx);
+    }
+    EXPECT_THROW(static_cast<void>(fincore::render_xlsx(too_many_sheets)),
+                 fincore::input_error);
 }
 
 }  // namespace

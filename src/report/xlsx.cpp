@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <set>
 #include <string>
 #include <string_view>
@@ -33,19 +34,25 @@ std::string sanitize_excel_text(std::string value) {
     }
     const auto is_trigger = [](const char ch) noexcept {
         return ch == '=' || ch == '+' || ch == '-' || ch == '@' ||
-               ch == '\t' || ch == '\r';
+               ch == '|' || ch == '\t' || ch == '\r' || ch == '\n' ||
+               ch == '\v' || ch == '\f';
     };
     if (is_trigger(value.front())) {
         value.insert(value.begin(), '\'');
         return value;
     }
-    std::size_t first_non_space = 0U;
-    while (first_non_space < value.size() && value[first_non_space] == ' ') {
-        ++first_non_space;
+    std::size_t first_non_ws = 0U;
+    while (first_non_ws < value.size()) {
+        const char ch = value[first_non_ws];
+        if (ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' &&
+            ch != '\v' && ch != '\f') {
+            break;
+        }
+        ++first_non_ws;
     }
-    if (first_non_space < value.size()) {
-        const char ch = value[first_non_space];
-        if (ch == '=' || ch == '+' || ch == '-' || ch == '@') {
+    if (first_non_ws < value.size()) {
+        const char ch = value[first_non_ws];
+        if (ch == '=' || ch == '+' || ch == '-' || ch == '@' || ch == '|') {
             value.insert(value.begin(), '\'');
         }
     }
@@ -244,9 +251,17 @@ void put_u32(std::string& output, const std::uint32_t value) {
 
 std::string build_zip(
     const std::vector<std::pair<std::string, std::string>>& entries) {
+    if (entries.size() > std::numeric_limits<std::uint16_t>::max()) {
+        throw input_error{"xlsx archive exceeds ZIP32 entry count limit"};
+    }
     std::string output;
     std::string central;
     for (const auto& entry : entries) {
+        if (entry.first.size() > std::numeric_limits<std::uint16_t>::max() ||
+            entry.second.size() > std::numeric_limits<std::uint32_t>::max() ||
+            output.size() > std::numeric_limits<std::uint32_t>::max()) {
+            throw input_error{"xlsx archive exceeds ZIP32 size limit"};
+        }
         const std::uint32_t crc = crc32_of(entry.second);
         const std::uint32_t size =
             static_cast<std::uint32_t>(entry.second.size());
@@ -284,6 +299,10 @@ std::string build_zip(
         put_u32(central, 0U);
         put_u32(central, offset);
         central += entry.first;
+    }
+    if (output.size() > std::numeric_limits<std::uint32_t>::max() ||
+        central.size() > std::numeric_limits<std::uint32_t>::max()) {
+        throw input_error{"xlsx archive exceeds ZIP32 central directory limit"};
     }
     const std::uint32_t central_offset =
         static_cast<std::uint32_t>(output.size());

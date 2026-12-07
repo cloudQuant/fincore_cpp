@@ -216,3 +216,13 @@ TEST(ReportRenderers, WritePdfCreatesParentsAndOwningBundle) {
     EXPECT_THROW(fincore::write_pdf(document, ""), fincore::input_error);
     std::filesystem::remove_all(directory);
 }
+
+TEST(ReportRenderers, PdfRejectsOverlongUtf8AndPreservesValidLatin1) {
+    fincore::report_document document;
+    document.domain = "pdf-utf8";
+    document.title = std::string{"Valid \xC2\xA9 Bad "} +
+                     std::string{"\xE0\x82\xA9", 3U} + " " +
+                     std::string{"\xED\xA0\x80", 3U};
+    const std::string pdf = fincore::render_pdf_bytes(document);
+    EXPECT_NE(pdf.find("(Valid \xA9 Bad ??? ?""?""?)"), std::string::npos);
+}
