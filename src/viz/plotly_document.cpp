@@ -816,16 +816,23 @@ std::string plotly_document::to_svg() const {
 }
 
 std::string plotly_document::to_html() const {
-    std::string json = to_json();
+    const std::string json = to_json();
     std::string escaped_json;
     escaped_json.reserve(json.size());
-    for (std::size_t position = 0U; position < json.size(); ++position) {
-        if (json[position] == '<' && position + 1U < json.size() &&
-            json[position + 1U] == '/') {
-            escaped_json += "<\\/";
-            ++position;
-        } else {
-            escaped_json.push_back(json[position]);
+    for (const char ch : json) {
+        switch (ch) {
+            case '<':
+                escaped_json += "\\u003c";
+                break;
+            case '>':
+                escaped_json += "\\u003e";
+                break;
+            case '&':
+                escaped_json += "\\u0026";
+                break;
+            default:
+                escaped_json.push_back(ch);
+                break;
         }
     }
     std::string html;

@@ -289,11 +289,12 @@ printf_tick_formatter::printf_tick_formatter(std::string format)
 
 std::string printf_tick_formatter::format(const double value) const {
     std::string specification;
-    specification.push_back('%');
     bool specification_open = false;
-    bool seen_flags = false;
-    bool seen_width = false;
-    bool seen_precision = false;
+    bool in_flags = false;
+    bool in_width = false;
+    bool in_precision = false;
+    int width_value = 0;
+    int precision_value = 0;
     std::size_t conversions = 0U;
     char conversion = '\0';
     for (std::size_t position = 0U; position < format_.size(); ++position) {
@@ -306,35 +307,53 @@ std::string printf_tick_formatter::format(const double value) const {
                     ++position;
                     continue;
                 }
+                if (conversions >= 1U) {
+                    throw input_error{
+                        "printf format must be exactly one conversion"};
+                }
+                specification.push_back('%');
                 specification_open = true;
-                seen_flags = false;
-                seen_width = false;
-                seen_precision = false;
+                in_flags = true;
+                in_width = false;
+                in_precision = false;
+                width_value = 0;
+                precision_value = 0;
                 continue;
             }
             throw input_error{
                 "printf format must be exactly one conversion"};
         }
-        if (!seen_flags &&
+        if (in_flags &&
             (character == '-' || character == '+' || character == ' ' ||
              character == '0' || character == '#')) {
             specification.push_back(character);
             continue;
         }
-        if (!seen_width && !seen_precision && character >= '0' &&
+        if ((in_flags || in_width) && !in_precision && character >= '0' &&
             character <= '9') {
-            seen_flags = true;
-            seen_width = true;
+            in_flags = false;
+            in_width = true;
+            width_value = width_value * 10 + (character - '0');
+            if (width_value > 128) {
+                throw input_error{
+                    "printf width exceeds maximum supported limit"};
+            }
             specification.push_back(character);
             continue;
         }
-        if (!seen_precision && character == '.') {
-            seen_precision = true;
-            seen_flags = true;
-            specification += ".";
+        if (!in_precision && character == '.') {
+            in_flags = false;
+            in_width = false;
+            in_precision = true;
+            specification.push_back('.');
             continue;
         }
-        if (seen_precision && character >= '0' && character <= '9') {
+        if (in_precision && character >= '0' && character <= '9') {
+            precision_value = precision_value * 10 + (character - '0');
+            if (precision_value > 128) {
+                throw input_error{
+                    "printf precision exceeds maximum supported limit"};
+            }
             specification.push_back(character);
             continue;
         }
@@ -343,13 +362,11 @@ std::string printf_tick_formatter::format(const double value) const {
             character == 'd' || character == 'i') {
             conversion = character;
             ++conversions;
-            if (conversions > 1U) {
-                throw input_error{
-                    "printf format must be exactly one conversion"};
+            if (character == 'd' || character == 'i') {
+                specification += "lld";
+            } else {
+                specification.push_back(character);
             }
-            specification.push_back(character == 'd' || character == 'i'
-                                        ? 'f'
-                                        : character);
             specification_open = false;
             continue;
         }
@@ -362,20 +379,23 @@ std::string printf_tick_formatter::format(const double value) const {
         throw input_error{"printf format must be exactly one conversion"};
     }
     if (conversion == 'd' || conversion == 'i') {
-        // Python's %d truncates toward zero; integer presentation only.
-        const std::string integer_specification =
-            "%" + specification.substr(1U, specification.size() - 2U) + "lld";
-        const long long truncated =
-            static_cast<long long>(std::trunc(value));
-        const int needed = std::snprintf(nullptr, 0,
-                                         integer_specification.c_str(),
+        // Python's %d truncates toward zero; guard against [conv.fpint] UB.
+        constexpr double min_ll = -9223372036854775808.0;
+        constexpr double max_ll_exclusive = 9223372036854775808.0;
+        const double truncated_fp = std::trunc(value);
+        if (!std::isfinite(truncated_fp) || truncated_fp < min_ll ||
+            truncated_fp >= max_ll_exclusive) {
+            throw input_error{"tick integer value is not representable"};
+        }
+        const auto truncated = static_cast<long long>(truncated_fp);
+        const int needed = std::snprintf(nullptr, 0, specification.c_str(),
                                          truncated);
         if (needed <= 0) {
             return {};
         }
         std::vector<char> buffer(static_cast<std::size_t>(needed) + 1U);
-        std::snprintf(buffer.data(), buffer.size(),
-                      integer_specification.c_str(), truncated);
+        std::snprintf(buffer.data(), buffer.size(), specification.c_str(),
+                      truncated);
         return std::string(buffer.data(),
                            static_cast<std::size_t>(needed));
     }
@@ -775,16 +795,23 @@ std::string bokeh_document::to_svg() const {
 }
 
 std::string bokeh_document::to_html() const {
-    std::string json = to_json();
+    const std::string json = to_json();
     std::string escaped_json;
     escaped_json.reserve(json.size());
-    for (std::size_t position = 0U; position < json.size(); ++position) {
-        if (json[position] == '<' && position + 1U < json.size() &&
-            json[position + 1U] == '/') {
-            escaped_json += "<\\/";
-            ++position;
-        } else {
-            escaped_json.push_back(json[position]);
+    for (const char ch : json) {
+        switch (ch) {
+            case '<':
+                escaped_json += "\\u003c";
+                break;
+            case '>':
+                escaped_json += "\\u003e";
+                break;
+            case '&':
+                escaped_json += "\\u0026";
+                break;
+            default:
+                escaped_json.push_back(ch);
+                break;
         }
     }
     std::string html;

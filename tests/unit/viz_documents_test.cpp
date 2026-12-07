@@ -362,4 +362,48 @@ TEST(PrintfTickFormatter, FormatsPythonStyleSpecifiers) {
                  fincore::input_error);
     EXPECT_THROW(fincore::printf_tick_formatter{"%.1f %"},
                  fincore::input_error);
+
+    EXPECT_EQ(fincore::printf_tick_formatter{"%10.2f"}.format(12.345),
+              "     12.35");
+    EXPECT_EQ(fincore::printf_tick_formatter{"%08d"}.format(42.9),
+              "00000042");
+    EXPECT_EQ(fincore::printf_tick_formatter{"%d%%"}.format(15.7),
+              "15%");
+    EXPECT_THROW(fincore::printf_tick_formatter{"%999999999f"},
+                 fincore::input_error);
+    EXPECT_THROW(fincore::printf_tick_formatter{"%.256f"},
+                 fincore::input_error);
+    const fincore::printf_tick_formatter int_fmt{"%d"};
+    EXPECT_THROW(
+        static_cast<void>(int_fmt.format(std::numeric_limits<double>::quiet_NaN())),
+        fincore::input_error);
+    EXPECT_THROW(
+        static_cast<void>(int_fmt.format(std::numeric_limits<double>::infinity())),
+        fincore::input_error);
+    EXPECT_THROW(static_cast<void>(int_fmt.format(1e30)),
+                 fincore::input_error);
+}
+
+TEST(VizDocumentsSecurity, EscapesHtmlCommentAndScriptOpenersInsideJsonPayloads) {
+    const auto chart = fincore::build_returns_chart(returns_frame());
+    const std::string payload =
+        "Alpha <!-- <script>alert(1)</script> --> & Beta";
+
+    fincore::bokeh_backend bokeh;
+    auto bokeh_doc = bokeh.plot_returns(chart);
+    bokeh_doc.title = payload;
+    const std::string bokeh_html = bokeh_doc.to_html();
+    EXPECT_EQ(bokeh_html.find("<!--"), std::string::npos);
+    EXPECT_EQ(bokeh_html.find("<script>"), std::string::npos);
+    EXPECT_NE(bokeh_html.find("\\u003c!-- \\u003cscript\\u003e"),
+              std::string::npos);
+
+    fincore::plotly_backend plotly;
+    auto plotly_doc = plotly.plot_returns(chart);
+    plotly_doc.title = payload;
+    const std::string plotly_html = plotly_doc.to_html();
+    EXPECT_EQ(plotly_html.find("<!--"), std::string::npos);
+    EXPECT_EQ(plotly_html.find("<script>"), std::string::npos);
+    EXPECT_NE(plotly_html.find("\\u003c!-- \\u003cscript\\u003e"),
+              std::string::npos);
 }
