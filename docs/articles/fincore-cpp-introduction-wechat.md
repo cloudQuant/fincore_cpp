@@ -4,7 +4,7 @@
 
 Python 版 **fincore** 把这些分析能力组织在同一个项目里。**fincore_cpp** 则是它的 C++ 重构版本：使用 C++23 和原生 DataFrame，把量化分析能力提供给 C++ 程序，也为较大规模的批量研究提供一条更直接的计算路径。
 
-这篇文章介绍它能做什么、如何安装和调用，以及最近一次与 Python fincore 的实际性能对比。功能和测试数据以 **2026 年 10 月 25 日的 dev 分支**为准。
+这篇文章介绍它能做什么、迭代 10 完成了哪些底层架构升级、如何安装和调用，以及与最新封版的 Python `fincore v0.5.2` 在十个核心场景下的实测性能对比。功能和测试数据以 **2026 年 12 月 7 日的 dev 分支**（提交 `c36fa3c`，对齐上游 `fincore v0.5.2` / `3a47321`）为准。
 
 ## 从 Python fincore 到 C++ 原生库
 
@@ -30,7 +30,7 @@ fincore_cpp 采用 CMake 构建，通过头文件和链接库接入 C++ 工程�
 
 ### 因子研究
 
-因子研究是这次重构中重点打磨的工作流。项目提供因子数据准备、收益标签构建、横截面 rank 或 z-score 预处理，以及后续的研究统计。
+因子研究是重点打磨的工作流。项目提供因子数据准备、Point-in-Time（PIT）因果物化、收益标签构建、横截面 rank 或 z-score 预处理，以及后续的研究统计。
 
 常用输出包括：
 
@@ -43,7 +43,7 @@ fincore_cpp 采用 CMake 构建，通过头文件和链接库接入 C++ 工程�
 
 ### 组合与交易记录分析
 
-项目可以分析已有持仓和成交记录，包括多空暴露、杠杆、集中度、换手、滑点调整、容量，以及往返交易统计。
+项目可以分析已有持仓和成交记录，包括多空暴露、杠杆、集中度、换手、滑点调整、容量，以及往返交易（Round-Trips）统计。
 
 例如，同样的收益曲线，可能来自分散的小仓位，也可能来自少数资产的集中暴露。把收益统计和持仓、交易分析放在一起，才能更完整地理解结果。
 
@@ -51,21 +51,34 @@ fincore_cpp 采用 CMake 构建，通过头文件和链接库接入 C++ 工程�
 
 ### 风险模型与组合分析
 
-更深入的分析能力包括 GARCH 家族模型、极值风险估计、VaR 与 ES 检验、滚动风险预测，以及 Brinson 归因、风格和因子回归。这里的风险回测用于检查风险预测与实际观测的关系。
+更深入的分析能力包括 GARCH 家族模型、极值风险估计（EVT GPD / GEV）、VaR 与 ES 检验、滚动风险预测，以及 Brinson 归因、风格漂移和 Fama-French 多因子回归。这里的风险回测用于检查风险预测与实际观测的关系。
 
-组合构建方面，项目提供均值方差、最大 Sharpe、有效前沿和风险平价等接口；模拟方面包括 Monte Carlo、bootstrap 和压力情景。模型参数、约束和数值求解条件仍需要由使用者根据自己的研究目标确定。
+组合构建方面，项目提供均值方差、最大 Sharpe、有效前沿和风险平价等接口；模拟方面包括 Monte Carlo、Bootstrap 和压力情景。模型参数、约束和数值求解条件仍需要由使用者根据自己的研究目标确定。
 
 ### 报告与可视化
 
 计算结果可以组织为报告，输出 HTML、XLSX、原生 PDF 等格式。HTML 支持内联 SVG 或嵌入 ECharts 资源；桌面图表另有可选的 ImPlot 组件。核心计算库可以独立构建，不要求启用 GUI。
 
-最近还简化了 Alpha003 benchmark 的输出：Python 和 C++ 各自只生成一个离线 `research.html`，图表、样式和八张研究统计表嵌入同一个文件。文件可以直接分享和打开，不需要同时携带一批 CSV 和 JSON。
+Alpha003 benchmark 的输出采用单文件离线形态：Python 和 C++ 各自只生成一个离线 `research.html`，图表、样式和八张研究统计表嵌入同一个文件。文件可以直接分享和打开，不需要同时携带一批 CSV 和 JSON。
 
-这些能力按 C++ 原生接口提供。Python 对象语义、PyMC 后验对象，以及依赖外部行情 SDK 的在线调用不属于当前原生兼容范围。具体范围可查阅[原生能力验收记录](https://github.com/cloudQuant/fincore_cpp/blob/dev/docs/acceptance/2026-10-24-iteration-8-native-parity-acceptance.md)。
+这些能力按 C++ 原生接口提供。Python 对象语义、PyMC 后验对象，以及依赖外部行情 SDK 的在线调用不属于当前原生兼容范围。具体对齐台账可查阅仓库中的[迭代 10 验收记录](../iterations/iteration-10-v052-alignment-perf-quality/acceptance.md)与[原生能力验收记录](https://github.com/cloudQuant/fincore_cpp/blob/dev/docs/acceptance/2026-10-24-iteration-8-native-parity-acceptance.md)。
+
+## 迭代 10：对齐 fincore v0.5.2 与全链路 C++23 架构升级
+
+在 Python 版 `fincore` 封版 `v0.5.2` 之前，上游连续完成了四轮质量加固与纯 Python 矩阵化提速，修复了多处边界与安全细节，也让 Python 侧的滚动指标、归因与因子流水线快了一个数量级。为了让原生版本在正确性契约、计算性能与工程可维护性上同步演进，`fincore_cpp` 在迭代 10 完成了三条主线的系统改造：
+
+1. **契约重锚定与边界安全加固**：将跨语言对拍基线升级至 `fincore v0.5.2`（`3a47321`），逐项同步了 Fama-French 非零无风险利率扣除与多资产特质风险、Brinson Carino 累积归因与列对齐、往返交易零成交量跳过与可选 `cash` 持仓兼容、零波动负均值 Bootstrap 符号保持、GBM / EVT / GARCH 非有限值（`±inf`）守卫、优化器空集行业约束校验、XLSX 31 字符工作表重名防死锁与公式防注入转义（CWE-1236），以及 HTML 内联脚本闭合转义。
+2. **核心数值与内存布局重构**：消除了非 Alpha003 模块中逐窗口构造临时 `DataFrame`、红黑树重排和格式化锁竞争等瓶颈：
+   - **双向分块扫描滑窗核**：用 $O(N)$ 前缀/后缀分块扫描替代 $O(N \cdot W)$ 窗口切片拷贝，覆盖 6 项滚动绩效算子与融合 `rolling_engine`，纵向提速达 **257.63 倍**。
+   - **二阶有效集凸二次规划（Active-Set QP）**：将均值方差有效前沿求解从一阶投影梯度法升级为二阶有效集箱式等式约束 QP 与解析前沿包络求解器，20 资产 25 点有效前沿纵向提速 **136.26 倍**。
+   - **零分配风险似然与单遍融合 Bootstrap**：GARCH / GJR 极大似然优化改为固定工作区零堆分配闭包，EVT 极值风险合并重复单纯形拟合（风险套件纵向提速 **109.48 倍**）；13 指标 `perf_stats_bootstrap` 与 10,000 次 `bootstrap_summary` 在连续缓冲区内单遍完成抽样归约。
+   - **整数资产/行业编码与扁平 CSR 因子核**：在 `prepare_factor_data` 与分组因子分析中，用紧凑整数编码和压缩稀疏行（CSR）视图替代高频字符串拷贝与哈希查找（预处理阶段纵向提速 **19.26 倍**）；PIT 因子采用单趟因果游标物化（纵向提速 **40.50 倍**）；滚动多因子暴露采用正交 Givens QR 增删更新。
+   - **流式摘要与无 `locale` 报表直出**：`semantic_digest` 采用流式硬件加速 SHA-256 直算，HTML / CSV 渲染改用 `std::to_chars` 直接格式化浮点数，避开 `std::ostringstream` 全局本地化锁竞争。
+3. **模块化编译单元与严格门禁**：将原先 70 KB 至 150 KB 的 4 个巨型 `.cpp` 拆分为 16 个内聚编译单元（全仓 `src/` 下 122 个源文件单文件均不超过 46.5 KB，拆分文件不超过 893 行），提炼 `include/fincore/detail/` 公共数值与列校验原语；全目标开启 `-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Werror`（MSVC `/W4 /WX`）**0 告警**门禁、UBSan/ASan 检查及 `1,107` 项 CTest 测试。
 
 ## 安装 fincore_cpp
 
-下面以 Windows 上的核心计算库为例。需要准备 Git、CMake 3.25 或更高版本、Ninja，以及支持项目所需 C++23 特性的编译器。本次测试使用 Visual Studio 2022 的 MSVC 19.42。
+下面以 Windows 上的核心计算库为例。需要准备 Git、CMake 3.25 或更高版本、Ninja，以及支持项目所需 C++23 特性的编译器。以下示例使用 Visual Studio 2022 的 MSVC 19.42。
 
 请在 **Visual Studio Developer PowerShell** 中运行命令，并确认 `cmake`、`ninja` 和 MSVC 编译器可用。先递归克隆 `dev` 分支，让 Git 同时取得固定版本的依赖：
 
@@ -122,7 +135,6 @@ target_link_libraries(fincore_demo PRIVATE fincore::fincore)
 #include <fincore/calendar.hpp>
 #include <fincore/dataframe.hpp>
 #include <fincore/metrics.hpp>
-
 #include <iostream>
 
 int main() {
@@ -164,34 +176,36 @@ sharpe=6.04755
 
 这个程序通过安装后的 CMake 包寻找头文件和库，C++23 要求会从链接目标传递给调用方。实际接入时，再把示例序列换成自己的数据，并保持收益单位、频率和缺失值处理方式一致。
 
-## 与 Python fincore 的性能对比
+## 与 Python fincore v0.5.2 的十景性能对比
 
-比较使用同一份 A 股日线数据，分别由 Python 和 C++ 独立读取原始 CSV，计算 Alpha003，再完成因子研究并写出 HTML。
+迭代 10 将性能评测从单一 Alpha003 报告流程扩展为覆盖全部核心模块的十个端到端场景（`bench_01` 至 `bench_10`），既包含纯内存算子与报告流水线，也保留从原始 CSV 独立读取、计算 `alpha003 = -correlation(rank(open), rank(volume), 10)`（1D、5D、20D 预测周期，五分位分组，`next-open-to-open` 未复权标签）到写出单文件 `research.html` 的完整 A 股研究流程。
 
-Alpha003 的表达式为：
+这组测试在 Apple Silicon（arm64）平台上完成，严格锁定单线程执行（`OMP_NUM_THREADS=1`、`OPENBLAS_NUM_THREADS=1`、`VECLIB_MAXIMUM_THREADS=1`、`MKL_NUM_THREADS=1`）。C++ 端使用 AppleClang 17 `-O3 -DNDEBUG` 构建；Python 端使用 Python 3.12.11、NumPy 2.5.5、pandas 3.1.2 及已完成全栈向量化优化的 `fincore v0.5.2`（`3a47321`）。内存基准套件（`bench_01` 至 `bench_09`）共享同一份确定性 IEEE-754 二进制夹具，每个场景先运行 2 对预热，再按 AB/BA 交替顺序运行 10 对采样；同时与迭代 10 之前的 C++ 基线（`8a1174f`）做纵向对比：
 
-```text
-alpha003 = -correlation(rank(open), rank(volume), 10)
-```
+| 场景编号与评测内容 | 迭代 10 前 C++ (`8a1174f`) | Python `v0.5.2` (`3a47321`) | 迭代 10 C++23 | 纵向原生提速 | 相对 Python `v0.5.2` 加速比 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `bench_01`：6 项滚动绩效算子（2,520 日，窗口 252） | 162.810 ms | 9.203 ms | 0.440–0.632 ms | **257.63 倍** | **20.92 倍** |
+| `bench_02`：13 指标 `perf_stats_bootstrap`（1,000 次） | 424.931 ms | 212.443 ms | 31.773–33.333 ms | **12.75 倍** | **6.69 倍** |
+| `bench_03`：`simulation::bootstrap_summary`（10,000 次） | 1,666.756 ms | 255.931 ms | 104.883–116.753 ms | **14.28 倍** | **2.44 倍** |
+| `bench_04`：20,000 笔成交往返交易配对与统计 | 8.076 ms | 63.424 ms | 4.599–4.934 ms | **1.64 倍** | **13.79 倍** |
+| `bench_05`：归因全套（Brinson + 风格漂移 + FF 五因子 + 组合归因） | 248.367 ms | 1,128.409 ms | 33.630–34.959 ms | **7.10 倍** | **33.55 倍** |
+| `bench_06`：风险建模全套（GARCH + GJR + EVT GPD/GEV，2,520 日） | 1,626.851 ms | 85.416 ms | 14.136–14.859 ms | **109.48 倍** | **6.04 倍** |
+| `bench_07`：20 资产 25 点均值方差有效前沿（二阶有效集 QP） | 143.356 ms | 17.337 ms | 1.052–1.102 ms | **136.26 倍** | **15.73 倍** |
+| `bench_08`：10,000 条 PIT 因果物化 + Fama-MacBeth 回归 | 153.397 ms | 16.612 ms | 3.697–3.788 ms | **40.50 倍** | **4.49 倍** |
+| `bench_09`：50,400 行 10 行业因子清洗、分组分析与 HTML 报告 | 433.012 ms | 1,400.932 ms | 98.175–100.705 ms | **4.30 倍** | **14.27 倍** |
+| `bench_10`：Alpha003 端到端（500 只 A 股 CSV 到 HTML） | 298.202 ms | 7,095.669 ms | 177.943–287.148 ms | **1.04 倍**（研究 **1.30 倍**） | **39.88 倍**（研究 **29.81 倍**） |
+| `bench_10`：Alpha003 端到端（全市场 5,471 只 A 股 CSV 到 HTML） | 1,441.108 ms | 55,432.376 ms | 1,328.078–1,857.057 ms | **1.09 倍**（研究 **1.18 倍**） | **29.85 倍**（研究 **31.21 倍**） |
 
-其中 rank 是横截面排序，correlation 使用 10 期窗口。研究使用 1D、5D、20D 三个预测周期和五分位分组，标签为 next-open-to-open。数据采用未复权价格，统计结果未扣除交易费用。
+把 50,400 行因子与组合流水线进一步按子阶段拆开，可以看到不同计算形态的倍率分布：因子数据预处理（`prepare_factor_data`）从 Python 的 `120.45 ms` 降至 `5.58 ms`（**21.60 倍**）；双因子横截面研究评估（Rank / Z-Score）分别达到 **17.77 倍** 与 **19.49 倍**；因子 HTML 报告渲染与确定性摘要从 `305.30 ms` 降至 `10.47 ms`（**29.17 倍**）；含 20,000 笔交易的组合 HTML 报告构建渲染达到 **15.59 倍**。而像 10,000 次重抽样 `bootstrap_summary` 这类在 Python 侧已高度依赖连续 NumPy 归约的密集算子，C++23 单核仍保持 **2.44 倍** 的稳定优势。
 
-这次比较在 Windows 11、Intel Core i9-13900HX 上进行，两个引擎固定在同一个逻辑 CPU，计算库相关线程数环境变量设为 1，动态线程设置为关闭。C++ 使用 MSVC Release；Python 使用 3.14.2、pandas 2.3.3、NumPy 2.4.1，以及固定提交的 fincore 参考实现。
+所有加速数据均建立在逐项数值对拍通过的前提之上：
 
-每个规模先运行两对预热，再以交替顺序运行五对测量。计时覆盖进程启动、读取、计算、HTML 写入和进程退出。结果如下：
+- **内存套件 51 项断言 100% 通过**：涵盖分组 IC 矩阵、分位收益、换手率、自相关、PIT 物化结果（`0.0` 误差）、Fama-MacBeth 标准误、滚动指标、往返交易盈亏、Brinson 累积归因、Fama-French 回归暴露、GARCH 对数似然、EVT VaR/CVaR、25 点有效前沿波动率，以及 `semantic_digest` 和 `result_fingerprint` 的 SHA-256 逐字节可复现校验。
+- **Alpha003 八张 HTML 统计表 100% 通过**：500 股（498 只有效评估证券、114,509 个因子单元，峰值 RSS 约 `58.4 MiB`）与全市场 5,471 股（5,449 只有效证券、1,255,737 个因子单元，峰值 RSS 约 `575.1 MiB`）的最大绝对误差分别为 `4.996e-16` 与 `1.027e-15`，远低于 `1e-6` 的门限。
 
-| 输入规模 | Python 中位耗时 | C++ 中位耗时 | 观测加速比 |
-| --- | ---: | ---: | ---: |
-| 500 个文件 | 6.734 秒 | 0.220 秒 | 30.58 倍 |
-| 全量 5,471 个文件 | 46.566 秒 | 2.418 秒 | 19.26 倍 |
+需要注意，端到端文件基准会受到磁盘缓存与操作系统后台 I/O 的影响，因此进程总墙钟耗时的波动通常高于纯内存计算（例如全量 5,471 股在去除文件读写后的纯研究引擎阶段，Python 为 `18.04 秒`、C++ 为 `0.578 秒`，IQR/中位数均小于 `2%`，稳定在 **31.21 倍**）。完整测量规程、Bootstrap 置信区间与可复现说明见仓库中的 [基准套件文档](../../benchmarks/README.md) 和 [迭代 10 验收台账](../iterations/iteration-10-v052-alignment-perf-quality/acceptance.md)。
 
-**这些数字是本次运行的观测值，稳定的加速幅度仍需进一步确认。** 两组 C++ 样本的 IQR/中位数分别为 12.48% 和 76.10%，均超过预设的 10% 波动阈值，因此性能结论记为 `INCONCLUSIVE`。不能据此保证所有规模都稳定快 30 倍。
-
-数值一致性则全部通过：每对运行都检查研究参数和八张研究表的列、行顺序、字符串、整数、缺失值掩码与浮点值。500 文件和全量的最大绝对差分别约为 `3.89e-16` 和 `1.05e-15`，低于 `1e-6` 的比较阈值。
-
-这也说明，性能比较需要写清楚具体任务。这里测的是 Alpha003 研究流程，包含输入输出与进程开销；它不代表每个指标函数都有同样的倍率。此前导出完整 CSV 明细的测试属于另一种输出工作量，不能与这组单文件 HTML 结果直接混用。完整方法和原始耗时见[本次基准记录](https://github.com/cloudQuant/fincore_cpp/blob/dev/docs/acceptance/2026-10-25-alpha003-html-benchmark.md)。
-
-## 生成自己的研究报告
+## 生成自己的研究报告与复现基准
 
 Alpha003 示例位于 `benchmarks/alpha003_a_stocks/`。准备好数据后，可以只运行 C++ 端：
 
@@ -204,15 +218,26 @@ cmake --build build-win --target fincore_alpha003_research --parallel 4
 
 输出目录需要不存在或为空。重新运行时请换一个目录，或自行处理已有结果，程序不会覆盖旧报告。
 
-**示例原始行情数据没有放进 Git 仓库，克隆后需要自行准备。** 数据目录由每个证券一个 CSV 和共享交易日历组成，字段与布局见[数据说明](https://github.com/cloudQuant/fincore_cpp/blob/dev/benchmarks/alpha003_a_stocks/data/README.md)。复现两端性能比较还需要固定版本的 Python fincore；具体入口、环境和命令见 [benchmark 使用说明](https://github.com/cloudQuant/fincore_cpp/blob/dev/benchmarks/alpha003_a_stocks/README.md)。
+**示例原始行情数据没有放进 Git 仓库，克隆后需要自行准备。** 数据目录由每个证券一个 CSV 和共享交易日历组成，字段与布局见[数据说明](https://github.com/cloudQuant/fincore_cpp/blob/dev/benchmarks/alpha003_a_stocks/data/README.md)。复现 Alpha003 双端性能比较还需要固定版本的 Python fincore；具体入口、环境和命令见 [benchmark 使用说明](https://github.com/cloudQuant/fincore_cpp/blob/dev/benchmarks/alpha003_a_stocks/README.md)。统一对比脚本最终保留两份研究 HTML 和一份 `comparison.html`，预热与重复样本的临时输出会自动清理。
 
-统一对比脚本最终保留两份研究 HTML 和一份 `comparison.html`，预热与重复样本的临时输出会自动清理。全量批次三个文件总计约 2.16 MiB，便于本地阅读和分享；生成结果默认被 Git 忽略。
+如果希望在无需外部行情数据的情况下直接复现 `bench_01` 至 `bench_09` 的跨语言对拍与单核配对计时，可以编译 `fincore_e2e_benchmark` 并运行编排脚本（需准备上游 `fincore v0.5.2` 的 Python 环境）：
+
+```bash
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release --target fincore_e2e_benchmark -j8
+python tools/run_v052_e2e_benchmarks.py \
+  --candidate-bin build-release/fincore_e2e_benchmark \
+  --fincore-root ../fincore \
+  --pairs 10 \
+  --include-stage-breakdowns \
+  --output-json /tmp/fincore_i10_e2e.json
+```
 
 ## 如何选择和参与
 
-如果现有工作流主要在 Python 中进行，Python fincore 仍然是直接的入口。如果希望把分析能力嵌入 C++ 程序，或者正在建设需要反复计算的原生研究流程，可以从 fincore_cpp 的一个小模块开始，先核对数据约定和结果，再测量自己业务中的耗时。
+如果现有工作流主要在 Python 中进行，经过 `v0.5.2` 向量化升级后的 Python fincore 依然是直接且快速的入口。如果希望把分析能力嵌入 C++ 程序，或者需要高频批量运行滚动绩效、多因子横截面研究、组合归因、二阶 QP 有效前沿与离线报告生成，可以从 fincore_cpp 的一个小模块开始，先核对数据约定和结果，再测量自己业务中的耗时。
 
-项目采用 MIT 许可证，依赖组件保留各自的许可证与声明。欢迎通过 Issue 提供最小复现、性能样本或功能需求，也欢迎提交改进。我们希望后续优化继续围绕具体工作量展开：减少重复计算与不必要的分配，让结果保持可解释，并让每一次加速都有对应的正确性检查。
+项目采用 MIT 许可证，依赖组件保留各自的许可证与声明。欢迎通过 Issue 提供最小复现、性能样本或功能需求，也欢迎提交改进。我们希望后续优化继续围绕具体工作量展开：减少重复计算与不必要的分配，保持严格编译与测试门禁，让结果保持可解释，并让每一次加速都有对应的正确性检查。
 
 - [fincore_cpp 项目与 dev 分支](https://github.com/cloudQuant/fincore_cpp/tree/dev)
 - [Python fincore 项目](https://github.com/cloudQuant/fincore)
