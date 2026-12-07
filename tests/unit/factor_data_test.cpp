@@ -364,4 +364,130 @@ TEST(FactorData, RejectsInvalidFactorAndPriceInputs) {
                  fincore::factor_data_error);
 }
 
+TEST(FactorData, ShuffledLargePanelIntegerEncodingMatchesSortedCanonicalPanel) {
+    const auto start = fincore::utc_timestamp(2022, 1, 3);
+    const auto day = 86'400'000'000'000LL;
+    constexpr int n_dates = 40;
+    constexpr int n_price_dates = 50;
+    constexpr int n_assets = 32;
+
+    std::vector<std::string> asset_names;
+    fincore::factor_grouping grouping;
+    for (int a = 0; a < n_assets; ++a) {
+        const std::string name = "ASSET_" + std::to_string(100 + a);
+        asset_names.push_back(name);
+        grouping.group_by_asset[name] = "SECTOR_" + std::to_string(a % 4);
+    }
+
+    std::vector<fincore::timestamp> price_index;
+    price_index.reserve(n_price_dates);
+    for (int d = 0; d < n_price_dates; ++d) {
+        price_index.push_back(start + static_cast<fincore::timestamp>(d) * day);
+    }
+    fincore::dataframe prices;
+    prices.load_index(std::move(price_index));
+    for (int a = 0; a < n_assets; ++a) {
+        std::vector<double> col(n_price_dates, 100.0);
+        double px = 80.0 + static_cast<double>(a) * 1.5;
+        for (int d = 0; d < n_price_dates; ++d) {
+            px *= 1.0 + 0.002 * std::sin(0.31 * d + 0.17 * a) +
+                  0.0005 * static_cast<double>((a % 5) - 2);
+            col[static_cast<std::size_t>(d)] = px;
+        }
+        prices.load_column<double>(asset_names[static_cast<std::size_t>(a)].c_str(),
+                                   std::move(col),
+                                   hmdf::nan_policy::dont_pad_with_nans);
+    }
+
+    fincore::factor_series sorted_factor;
+    for (int d = 0; d < n_dates; ++d) {
+        for (int a = 0; a < n_assets; ++a) {
+            sorted_factor.dates.push_back(
+                start + static_cast<fincore::timestamp>(d) * day);
+            sorted_factor.assets.push_back(
+                asset_names[static_cast<std::size_t>(a)]);
+            const double val =
+                ((d * n_assets + a) % 47 == 0)
+                    ? std::numeric_limits<double>::quiet_NaN()
+                    : (std::cos(0.19 * d - 0.43 * a) + 0.03 * a);
+            sorted_factor.values.push_back(val);
+        }
+    }
+
+    // Deterministically permute row order to exercise non-strided & unsorted paths.
+    std::vector<std::size_t> perm(sorted_factor.dates.size());
+    for (std::size_t i = 0; i < perm.size(); ++i) {
+        perm[i] = (i * 257U + 19U) % perm.size();
+    }
+    fincore::factor_series shuffled_factor;
+    shuffled_factor.dates.reserve(perm.size());
+    shuffled_factor.assets.reserve(perm.size());
+    shuffled_factor.values.reserve(perm.size());
+    for (const std::size_t idx : perm) {
+        shuffled_factor.dates.push_back(sorted_factor.dates[idx]);
+        shuffled_factor.assets.push_back(sorted_factor.assets[idx]);
+        shuffled_factor.values.push_back(sorted_factor.values[idx]);
+    }
+
+    fincore::prepare_factor_config cfg;
+    cfg.periods = {1, 5, 10};
+    cfg.quantiles = 4;
+    cfg.grouping = grouping;
+    cfg.binning_by_group = true;
+    cfg.max_loss = 0.5;
+
+    const auto direct_sorted =
+        fincore::prepare_factor_data(sorted_factor, prices, cfg);
+    const auto direct_shuffled =
+        fincore::prepare_factor_data(shuffled_factor, prices, cfg);
+    const auto fwd_shuffled =
+        fincore::compute_forward_returns(shuffled_factor, prices, cfg.periods);
+    const auto from_fwd_shuffled =
+        fincore::prepare_factor_data_from_forward_returns(
+            shuffled_factor, fwd_shuffled, cfg);
+
+    ASSERT_EQ(direct_sorted.rows.size(), direct_shuffled.rows.size());
+    ASSERT_EQ(direct_sorted.rows.size(), from_fwd_shuffled.rows.size());
+    EXPECT_DOUBLE_EQ(direct_sorted.loss_report.total_loss,
+                     direct_shuffled.loss_report.total_loss);
+    EXPECT_DOUBLE_EQ(direct_sorted.loss_report.total_loss,
+                     from_fwd_shuffled.loss_report.total_loss);
+
+    for (std::size_t r = 0; r < direct_shuffled.rows.size(); ++r) {
+        EXPECT_EQ(direct_shuffled.rows[r].date, from_fwd_shuffled.rows[r].date);
+        EXPECT_EQ(direct_shuffled.rows[r].asset,
+                  from_fwd_shuffled.rows[r].asset);
+        EXPECT_EQ(direct_shuffled.rows[r].group,
+                  from_fwd_shuffled.rows[r].group);
+        EXPECT_EQ(direct_shuffled.rows[r].quantile,
+                  from_fwd_shuffled.rows[r].quantile);
+        for (std::size_t p = 0; p < 3U; ++p) {
+            EXPECT_NEAR(direct_shuffled.rows[r].forward_returns[p],
+                        from_fwd_shuffled.rows[r].forward_returns[p], 1e-15);
+        }
+    }
+
+    auto canonical_shuffled = direct_shuffled.rows;
+    std::sort(canonical_shuffled.begin(), canonical_shuffled.end(),
+              [](const fincore::factor_row& lhs,
+                 const fincore::factor_row& rhs) {
+                  return (lhs.date < rhs.date) ||
+                         (lhs.date == rhs.date && lhs.asset < rhs.asset);
+              });
+    for (std::size_t r = 0; r < direct_sorted.rows.size(); ++r) {
+        EXPECT_EQ(direct_sorted.rows[r].date, canonical_shuffled[r].date);
+        EXPECT_EQ(direct_sorted.rows[r].asset, canonical_shuffled[r].asset);
+        EXPECT_EQ(direct_sorted.rows[r].group, canonical_shuffled[r].group);
+        EXPECT_EQ(direct_sorted.rows[r].quantile,
+                  canonical_shuffled[r].quantile);
+        EXPECT_DOUBLE_EQ(direct_sorted.rows[r].factor,
+                         canonical_shuffled[r].factor);
+        ASSERT_EQ(direct_sorted.rows[r].forward_returns.size(), 3U);
+        for (std::size_t p = 0; p < 3U; ++p) {
+            EXPECT_NEAR(direct_sorted.rows[r].forward_returns[p],
+                        canonical_shuffled[r].forward_returns[p], 1e-15);
+        }
+    }
+}
+
 }  // namespace

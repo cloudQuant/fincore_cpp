@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <iomanip>
 #include <limits>
 #include <map>
@@ -16,8 +17,10 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <typeinfo>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -800,25 +803,71 @@ evaluate_factor_research_detailed_impl(
         std::sort(ordered_source_rows.begin(), ordered_source_rows.end(),
                   source_row_less);
     }
+    const std::size_t panel_n = ordered_source_rows.size();
     factor_series panel;
-    panel.dates.reserve(ordered_source_rows.size());
-    panel.assets.reserve(ordered_source_rows.size());
-    panel.values.reserve(ordered_source_rows.size());
-    const bool has_custom_groups = !spec.groups.empty();
-    std::map<std::string, std::string> groups;
-    for (const std::size_t source_index : ordered_source_rows) {
+    panel.dates.reserve(panel_n);
+    panel.assets.reserve(panel_n);
+    panel.values.reserve(panel_n);
+    std::unordered_map<std::string_view, std::uint32_t> raw_asset_ids;
+    raw_asset_ids.reserve(256U);
+    std::vector<std::string_view> unique_asset_views;
+    unique_asset_views.reserve(256U);
+    std::vector<std::uint32_t> row_raw_aid(panel_n, 0U);
+    std::size_t panel_stride = 0U;
+    for (std::size_t i = 0U; i < panel_n; ++i) {
+        const std::size_t source_index = ordered_source_rows[i];
+        const timestamp d = factors.dates[source_index];
         const auto& asset = factors.assets[source_index];
-        panel.dates.push_back(factors.dates[source_index]);
+        if (panel_stride == 0U && i > 0U && d != panel.dates[0]) {
+            panel_stride = i;
+        }
+        panel.dates.push_back(d);
         panel.assets.push_back(asset);
         panel.values.push_back(
             factors.values[source_index] * static_cast<double>(direction));
-        if (has_custom_groups && !spec.groups.contains(asset)) {
-            throw factor_data_error{
-                "groups do not cover every evaluated asset"};
+        if (panel_stride > 0U && i >= panel_stride &&
+            panel.assets[i] == panel.assets[i - panel_stride]) {
+            row_raw_aid[i] = row_raw_aid[i - panel_stride];
+        } else {
+            const std::string_view sv{panel.assets.back()};
+            auto [it, inserted] = raw_asset_ids.try_emplace(
+                sv, static_cast<std::uint32_t>(unique_asset_views.size()));
+            if (inserted) {
+                unique_asset_views.push_back(sv);
+            }
+            row_raw_aid[i] = it->second;
         }
-        if (has_custom_groups && export_sink == nullptr) {
-            groups.emplace(asset, spec.groups.at(asset));
+    }
+    const std::size_t unique_asset_count = unique_asset_views.size();
+    const bool has_custom_groups = !spec.groups.empty();
+    static const std::string default_group_label{"default"};
+    std::vector<const std::string*> asset_group_ptr(
+        unique_asset_count, &default_group_label);
+    if (has_custom_groups) {
+        for (std::size_t a = 0U; a < unique_asset_count; ++a) {
+            const auto git =
+                spec.groups.find(std::string{unique_asset_views[a]});
+            if (git == spec.groups.end()) {
+                throw factor_data_error{
+                    "groups do not cover every evaluated asset"};
+            }
+            asset_group_ptr[a] = &git->second;
         }
+    }
+    std::vector<std::size_t> lex_order(unique_asset_count);
+    std::iota(lex_order.begin(), lex_order.end(), 0U);
+    std::sort(lex_order.begin(), lex_order.end(),
+              [&unique_asset_views](const std::size_t lhs,
+                                    const std::size_t rhs) {
+                  return unique_asset_views[lhs] < unique_asset_views[rhs];
+              });
+    std::vector<std::uint32_t> raw_to_lex_aid(unique_asset_count, 0U);
+    for (std::size_t pos = 0U; pos < unique_asset_count; ++pos) {
+        raw_to_lex_aid[lex_order[pos]] = static_cast<std::uint32_t>(pos);
+    }
+    std::vector<std::uint32_t> panel_lex_aid(panel_n, 0U);
+    for (std::size_t i = 0U; i < panel_n; ++i) {
+        panel_lex_aid[i] = raw_to_lex_aid[row_raw_aid[i]];
     }
 
     const auto price_column_infos = prices.get_columns_info<double>();
@@ -827,20 +876,17 @@ evaluate_factor_research_detailed_impl(
                       [](const auto& info) {
                           return std::get<2>(info) == typeid(double);
                       }));
-    std::unordered_set<std::string> available_price_columns;
-    available_price_columns.reserve(double_price_column_count);
+    std::unordered_set<std::string_view> available_price_columns;
+    available_price_columns.reserve(double_price_column_count * 2U + 4U);
     for (const auto& info : price_column_infos) {
         if (std::get<2>(info) == typeid(double)) {
             available_price_columns.emplace(std::get<0>(info).c_str());
         }
     }
     std::vector<std::string> missing_price_columns;
-    for (const auto& asset : panel.assets) {
-        if (!available_price_columns.contains(asset) &&
-            std::find(missing_price_columns.begin(),
-                      missing_price_columns.end(), asset) ==
-                missing_price_columns.end()) {
-            missing_price_columns.push_back(asset);
+    for (const auto sv : unique_asset_views) {
+        if (!available_price_columns.contains(sv)) {
+            missing_price_columns.emplace_back(sv);
         }
     }
     if (!missing_price_columns.empty()) {
@@ -916,7 +962,7 @@ evaluate_factor_research_detailed_impl(
             result.signals.push_back(
                 {panel.dates[row], panel.assets[row], std::string{factor_name},
                  direction, adjusted, panel.values[row], spec.preprocess,
-                 has_custom_groups ? groups.at(panel.assets[row]) : "default"});
+                 *asset_group_ptr[row_raw_aid[row]]});
         }
     }
     std::vector<unsigned char> has_any_label(panel.dates.size(), 0U);
@@ -1232,15 +1278,13 @@ evaluate_factor_research_detailed_impl(
                 std::size_t common = 0U;
                 while (current_index < current_end &&
                        previous_index < previous_end) {
-                    const std::size_t current_member =
-                        bucket_members[current_index];
-                    const std::size_t previous_member =
-                        bucket_members[previous_index];
-                    const auto& current_asset = panel.assets[current_member];
-                    const auto& previous_asset = panel.assets[previous_member];
-                    if (current_asset < previous_asset) {
+                    const std::uint32_t current_aid =
+                        panel_lex_aid[bucket_members[current_index]];
+                    const std::uint32_t previous_aid =
+                        panel_lex_aid[bucket_members[previous_index]];
+                    if (current_aid < previous_aid) {
                         ++current_index;
-                    } else if (previous_asset < current_asset) {
+                    } else if (previous_aid < current_aid) {
                         ++previous_index;
                     } else {
                         ++common;
