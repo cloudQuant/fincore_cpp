@@ -94,6 +94,10 @@ double std_of(const std::vector<double>& values) {
                       : std::sqrt(total / static_cast<double>(count - 1U));
 }
 
+// Each cross-section is one calendar day holding only finite values, so a missing
+// observation is left untouched rather than ranked; ranks divide by that day's count
+// and land in the half-open interval above zero, and a day with no spread becomes a
+// day of zeros rather than a day of NaN.
 void preprocess(factor_series& factors, const std::string& method) {
     if (method == "none") {
         return;

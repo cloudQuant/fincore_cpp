@@ -48,6 +48,9 @@ struct solver_constraints {
     std::vector<sector_bounds> sectors;
 };
 
+// The search treats value and gradient as one function described two ways: no
+// finite-difference check is performed, so a gradient that disagrees with its own
+// value steers the projection without ever being detected.
 struct solver_objective {
     std::function<double(const std::vector<double>&)> value;
     std::function<std::vector<double>(const std::vector<double>&)> gradient;

@@ -91,6 +91,9 @@ struct labels {
   text_pair subtitle;
 };
 
+// One document carries both languages and the page toggles between them, so a
+// saved report keeps its wording whatever language it was opened in; adding a
+// label means adding its pair here rather than a second build of the file.
 labels labels_for(const bool factor) {
   if (factor) {
     return {{"Notes", "说明"},

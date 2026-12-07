@@ -225,6 +225,8 @@ std::mt19937_64 make_engine(const std::optional<std::uint64_t> seed) {
     if (seed.has_value()) {
         return std::mt19937_64{*seed};
     }
+    // Unseeded runs are intentionally non-reproducible; only a supplied seed
+    // defines the stream the documented results are calibrated against.
     std::random_device device;
     return std::mt19937_64{static_cast<std::uint64_t>(device())};
 }

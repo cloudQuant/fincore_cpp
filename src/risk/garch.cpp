@@ -143,6 +143,10 @@ garch11_parameters from_unconstrained(const std::vector<double>& theta,
     if (constant_mean) {
         params.mu = theta[index++];
     }
+    // The optimizer works on unconstrained theta; mapping omega through exp
+    // and alpha/beta through a sigmoid keeps every evaluated recursion with a
+    // positive intercept and persistence coefficients inside the bounds, so an
+    // intermediate step cannot produce a non-positive variance.
     params.omega = omega_floor + std::exp(theta[index++]);
     params.alpha = omega_floor + unit_scale * sigmoid(theta[index++]);
     params.beta = omega_floor + unit_scale * sigmoid(theta[index++]);

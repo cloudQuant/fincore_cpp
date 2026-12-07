@@ -160,6 +160,8 @@ risk_parity_result risk_parity(
     }
 
     solver_constraints constraints;
+    // A strictly positive lower bound keeps every risk-contribution share
+    // defined; a zero weight would make the normalized comparison 0/0.
     constraints.lower = 1e-6;
     constraints.upper = 1.0;
 

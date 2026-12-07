@@ -107,6 +107,8 @@ TEST(AttributionFamaFrench, CalculatesIdiosyncraticRiskWithOracleValues) {
             name.c_str(), std::vector<double>(values.begin(), values.end()),
             hmdf::nan_policy::dont_pad_with_nans);
     }
+    // Only the beta fit demands all five columns; with an explicit beta just MKT
+    // is read, so this same CMA-less frame flips from rejection to acceptance.
     EXPECT_THROW(
         static_cast<void>(
             fincore::calculate_idiosyncratic_risk(returns, without_cma)),

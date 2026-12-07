@@ -154,6 +154,11 @@ dataframe brinson_results(
     std::vector<double> total(index.size(), 0.0);
     std::vector<double> portfolio(index.size(), 0.0);
     std::vector<double> benchmark(index.size(), 0.0);
+    // Allocation carries the sector's own benchmark return rather than its
+    // excess over the total benchmark return, which is the BHB reading rather
+    // than the Fachler one. That is what makes the sum below exact: the three
+    // terms add to portfolio minus benchmark on every row, because the cross
+    // products cancel the doubled weight and return terms.
     for (std::size_t row = 0U; row < index.size(); ++row) {
         for (std::size_t sector = 0U; sector < sector_names.size(); ++sector) {
             const double portfolio_return = columns.portfolio_returns[sector][row];
@@ -533,6 +538,10 @@ dataframe BrinsonAttribution::calculate(
         }
     }
 
+    // The benchmark leg is always built as an equal-weight book over the same
+    // sector columns, and an omitted benchmark copies the portfolio's returns, so
+    // the selection term vanishes and only the deviation of the supplied weights
+    // from equal weight is attributed.
     if (!benchmark.has_value()) {
         benchmark = portfolio;
     }

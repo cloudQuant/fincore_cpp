@@ -17,6 +17,10 @@ namespace {
 using detail::portfolio_problem;
 using detail::solver_constraints;
 
+// Jacobi rotations drive the off-diagonals away; acceptance is deliberately
+// tolerant (relative asymmetry up to 1e-10, diagonals down to -1e-10) because
+// the question is whether the quadratic solver downstream can be trusted, not
+// whether the matrix is strictly positive definite.
 bool positive_semidefinite(std::vector<double> matrix,
                            const std::size_t assets) {
     double max_diag = 0.0;
@@ -197,6 +201,9 @@ efficient_frontier_result efficient_frontier(
     const double minimum_return = result.min_variance.expected_return;
     const double maximum_return =
         detail::portfolio_return(problem, maximum_weights);
+    // A span this small means every target asks the solver for the book it
+    // already returned, so the whole sweep collapses onto min-variance rather
+    // than emitting points that differ only by tolerance noise.
     const bool degenerate =
         std::abs(maximum_return - minimum_return) <= 1e-12;
 
@@ -215,6 +222,9 @@ efficient_frontier_result efficient_frontier(
             minimum_return + fraction * (maximum_return - minimum_return);
         std::vector<double> weights;
         frontier_solver solver = frontier_solver::projected_gradient;
+        // Only interior points pay for a solve, and each starts from the
+        // previous (lower-target) portfolio rather than equal weights, so the
+        // sweep walks the frontier instead of re-converging from scratch.
         if (degenerate) {
             weights = mv_weights;
             solver = frontier_solver::min_variance_degenerate;
@@ -233,6 +243,9 @@ efficient_frontier_result efficient_frontier(
             detail::validate_weights(problem, target_constraints, weights,
                                      "frontier_point");
         }
+        // Diagnostics have to describe the constraint set the solver actually
+        // faced, so a target-return residual is recorded only for interior
+        // points, which are the only ones solved against a target.
         solver_constraints point_constraints = constraints;
         if (!degenerate && point != 0U &&
             point + 1U != config.n_points) {

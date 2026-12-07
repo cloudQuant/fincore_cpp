@@ -103,6 +103,10 @@ double analysis_context::cached(std::string_view key) const {
         value = alpha(returns_, *benchmark_, 0.0, annualization_);
     } else if (key == "Beta" && benchmark_) {
         value = beta(returns_, *benchmark_);
+    // One message covers both a key that names nothing and a metric this context
+    // cannot serve, since alpha and beta are unreachable without a benchmark;
+    // summary() leaves those two out of the result for the same reason rather
+    // than reporting them as unmeasurable numbers.
     } else {
         throw input_error{"unknown or unavailable analysis summary metric"};
     }

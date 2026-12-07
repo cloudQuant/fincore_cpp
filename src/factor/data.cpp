@@ -275,6 +275,8 @@ void compute_cut_edges_sorted(const std::vector<double>& sorted,
     }
     const double adjustment = span * 0.001;
     if (adjustment > 0.0) {
+        // Push the outer edges outwards so the minimum and maximum observed
+        // values fall inside a bin instead of landing exactly on a boundary.
         edges.front() -= adjustment;
         edges.back() += adjustment;
     }

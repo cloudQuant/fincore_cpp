@@ -331,6 +331,8 @@ std::vector<round_trip> fifo_round_trips(const consolidated_panel& panel) {
                 matched_any = true;
             }
             const double matched = std::min(remaining, previous.quantity);
+            // Prices carry trade direction, so one formula covers a long closed
+            // by a sell and a short closed by a buy.
             pnl += -(signed_price + previous.signed_price) * matched;
             invested += std::abs(previous.signed_price) * matched;
 
@@ -354,6 +356,8 @@ std::vector<round_trip> fifo_round_trips(const consolidated_panel& panel) {
                               panel.symbols[block.sid],
                               checked_duration(first_open_datetime, block.datetime)});
         }
+        // An over-sized closing block both finishes the old lots and starts a
+        // reversed position from the quantity left over.
         if (remaining > 0.0) {
             lots.push_back({signed_price, remaining, block.datetime});
         }

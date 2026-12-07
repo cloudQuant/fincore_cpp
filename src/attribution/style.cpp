@@ -195,6 +195,10 @@ validated_inputs validate_asset_returns(const dataframe& asset_returns,
     return {std::move(asset_names), std::move(values)};
 }
 
+// Exposures are clamped at zero before the weights are formed, so a negative
+// reading contributes nothing rather than subtracting, and a set that is all zero
+// or all negative keeps every weight at zero instead of being normalized into a
+// uniform tilt.
 std::vector<double> normalized_mask(std::vector<double> values) {
     double total{0.0};
     for (double& value : values) {
@@ -250,6 +254,10 @@ double checked_median(const std::span<const double> values,
 }
 
 
+// Welford's running update rather than a sum of squared deviations: the mean is
+// corrected by each delta before the increment uses it, which keeps a long return
+// series from losing the spread to cancellation, and the divisor stays n because
+// the result feeds a ratio that is read as a population dispersion.
 double population_standard_deviation(const std::span<const double> values) {
     double mean{0.0};
     double sum_of_squares{0.0};
