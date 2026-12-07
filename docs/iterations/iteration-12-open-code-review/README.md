@@ -1,7 +1,7 @@
 # 迭代 12：Alibaba Open Code Review（100% 文件覆盖率）高精复审与原子化修复计划
 
-**版本：** R1（计划制定），2026-12-07（Asia/Tokyo / UTC+9）。  
-**状态：** `IN_PROGRESS`（`P151–P158` 共 8 个原子阶段逐项修复与验证）。  
+**版本：** R2（全量验收通过），2026-12-07（Asia/Tokyo / UTC+9）。  
+**状态：** `ACCEPTED`（计划提交 `49a23a8`，`P151–P158` 共 8 个独立原子提交阶段全部完成并验证通过）。  
 **基线身份：**
 - **`fincore_cpp` 起始基线**：分支 `dev` @ `2e69f2b0c2698b865dd3a0831dcde840371fb3c9`（迭代 11 全量验收收口 `P150`）。
 - **`fincore` 上游参考基线**：分支 `dev` @ `3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb`（封版 `v0.5.2`）。
@@ -23,28 +23,28 @@
 
 ---
 
-## 2. 经交叉验证确认的 8 项问题概览（按严重度与修复顺序）
+## 2. 经交叉验证确认并全部闭环修复的 8 项问题概览
 
-1. **`OCR-01`（`High` | 正确性与边界逻辑 / C++ 严格弱序 UB 与 Oracle 偏差，阶段 `P151`）**：
-   `src/metrics/perf_stats.cpp` 中 `calc_distribution_stats` 未检测 `NaN` 即调用 `std::sort`（违反 C++ `[alg.sorting]` 严格弱序导致未定义行为，且分位数返回任意有限值而非与 Python `fincore v0.5.2` `np.percentile` 一致的 `NaN`）；`src/portfolio/round_trips.cpp` 中 `rt_median` 同样未处理 `NaN` 即调用 `std::nth_element` / `std::max_element`。
-2. **`OCR-02`（`High` | 内存安全与边界校验 / ImPlot 适配器堆越界读 UB，阶段 `P152`）**：
-   `src/viz/implot_backend.cpp` 中 `plot_histogram`、`plot_monthly_heatmap`、`plot_bar_chart`、`plot_correlation_matrix`、`plot_series_chart`、`plot_drawdown_chart`、`plot_frontier_chart` 共 7 个渲染适配器在向 ImPlot C 风格指针接口传入 `.data()` 前缺失非空、二维网格乘积长度、配对数组等长及 `int` 上界校验。
-3. **`OCR-03`（`High` | 安全与信任边界 / `CWE-79` SVG-HTML 属性注入，阶段 `P153`）**：
-   `src/viz/plotly_document.cpp` 中 `interpolate_color` 在首尾阈值边界或单色标分支原样返回未经校验与转义的 `color_stops` 字符串，`render_heatmap_trace` 将其直接拼接进 `"\" fill=\"" + color + "\"/>"` 并内联输出至 HTML。
-4. **`OCR-04`（`Medium` | 公开异常契约一致性 / 第三方 `hmdf::DataFrameError` 逃逸，阶段 `P154`）**：
-   `src/attribution/fama_french.cpp`（`FamaFrenchModel::predict`）、`src/portfolio/positions.cpp`（`compute_style_factor_exposures` 与 `compute_panel_exposures`）、`src/portfolio/round_trips.cpp`（`gen_round_trip_stats` 与 `agg_all_long_short`）在缺失列或列类型不匹配时直接调用 `StdDataFrame::get_column<T>()`，逃逸底层 `hmdf::ColNotFound` 而非公开契约规定的 `fincore::input_error`。
-5. **`OCR-05`（`Medium` | 并发与生命周期安全 / `const` 方法共享可变状态数据竞争 UB，阶段 `P155`）**：
-   `bokeh_backend` 与 `plotly_backend` 在 `show(...) const` 与 `last_show_status() const` 中无同步读写 16 字节非原子 `mutable std::string_view last_show_status_`，共享 `const` 实例并发调用时触发 C++ `[intro.races]` 数据竞争 UB。
-6. **`OCR-06`（`Medium` | 正确性与边界逻辑 / Python `bool` 子类化 `int` 校验陷阱，阶段 `P156`）**：
-   `tools/run_paired_benchmarks.py` 与 `benchmarks/alpha003_a_stocks/run_benchmark.py` 在 JSON 数值字段校验中使用 `isinstance(v, (int, float))` 或 `isinstance(v, int)` 而未排除 `bool`，导致布尔值 `true` / `false` 被静默当作 `1` / `0`。
-7. **`OCR-07`（`Low-Medium` | 资源与并行测试卫生 / 固定临时目录并发冲突，阶段 `P157`）**：
-   `report_renderers_test`、`risk_report_serialization_test`、`runtime_lifecycle_test`、`viz_documents_test`、`viz_html_builder_test` 共 5 个测试文件使用硬编码临时目录路径，多进程并发运行 `ctest` 时存在文件系统竞争。
-8. **`OCR-08`（`Low-Medium` | 安全与 CI/CD 工作流治理，阶段 `P158`）**：
-   `.github/workflows/ci.yml` 缺少 `timeout-minutes`、`actions/checkout` 40 位 SHA 固定与 `persist-credentials: false`，且未覆盖 `-DFINCORE_BUILD_IMPLOT=ON`、`tools/tests` 与 `tools/verify_installed_package.py` 验收门禁。
+1. **`OCR-01`（`High` | 阶段 `P151`，提交 `6af521b`）**：
+   `src/metrics/perf_stats.cpp` 中 `calc_distribution_stats` 与 `src/portfolio/round_trips.cpp` 中 `rt_median` 消除 `NaN` 严格弱序排序 UB，并分别对齐 Python `fincore v0.5.2` `np.percentile` 传播语义与 `pandas` `skipna=True` 统计口径。
+2. **`OCR-02`（`High` | 阶段 `P152`，提交 `b5cd3f9`）**：
+   `src/viz/implot_backend.cpp` 全部 ImPlot 渲染适配器补齐非空、二维网格乘积容量、配对序列长度、单组柱状图刻度重载与浮点转 64 位整数上界守卫，新增无头 GTest 测试套件 `fincore_implot_tests`。
+3. **`OCR-03`（`High` | 阶段 `P153`，提交 `c394c87`）**：
+   `src/viz/plotly_document.cpp` 对热力图边界色标 `color_stops` 执行 `escape_xml(color)` 实体编码，阻断 `CWE-79` SVG/HTML 属性逃逸与脚本注入。
+4. **`OCR-04`（`Medium` | 阶段 `P154`，提交 `57189fe`）**：
+   `src/attribution/fama_french.cpp`、`src/portfolio/positions.cpp`、`src/portfolio/round_trips.cpp` 统一将缺失列与错型列异常收敛为公开 `fincore::input_error` 契约，杜绝底层 `hmdf::ColNotFound` 逃逸。
+5. **`OCR-05`（`Medium` | 阶段 `P155`，提交 `c6defe7`）**：
+   `bokeh_backend` 与 `plotly_backend` 将 `const` 方法共享状态升级为可拷贝/移动包装的无锁 `std::atomic<std::uint8_t>` 状态码，通过 8 线程并发读写 UBSan 验证。
+6. **`OCR-06`（`Medium` | 阶段 `P156`，提交 `859a706`）**：
+   `tools/run_paired_benchmarks.py`、`tools/run_benchmarks.py`、`tools/run_v052_e2e_benchmarks.py` 与 `benchmarks/alpha003_a_stocks/run_benchmark.py` 显式拦截 Python `bool` 子类化 `int` 数值混入漏洞。
+7. **`OCR-07`（`Low-Medium` | 阶段 `P157`，提交 `d3f0507`）**：
+   5 个单元测试套件的临时目录/文件升级为进程 PID + 单调时钟 + 原子序号唯一路径与 RAII 清理，消除工作目录污染与并行 `ctest -j8` 竞争。
+8. **`OCR-08`（`Low-Medium` | 阶段 `P158`，当前收口提交）**：
+   `.github/workflows/ci.yml` 增加 `timeout-minutes: 30`、`actions/checkout` 40 位 Commit SHA 锁定与 `persist-credentials: false`，补齐 `-DFINCORE_BUILD_IMPLOT=ON`、`tools/tests` 及可重定位安装包消费端验证门禁，并完成 Gate G1–G4 全量验收收口。
 
 ---
 
 ## 3. 文档导航
 
 - **[详细复审发现与修复规范 (`findings.md`)](findings.md)**：逐条记录 `OCR-01..OCR-08` 的精确 `file:line` 源码证据、触发输入、假阳性剔除说明与最小向后兼容修复方案。
-- **[原子阶段拆解、门禁与验收台账 (`acceptance.md`)](acceptance.md)**：定义 `P151–P158` 共 8 个独立原子提交阶段的回归测试、质量门禁（Gate G1–G4）与执行记录表。
+- **[原子阶段拆解、门禁与验收台账 (`acceptance.md`)](acceptance.md)**：记录 `P151–P158` 共 8 个独立原子提交阶段的回归测试、质量门禁（Gate G1–G4）结果与提交 SHA 台账。

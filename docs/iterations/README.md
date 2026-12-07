@@ -1,5 +1,21 @@
 # Fincore C++ — Iteration Plan Index
 
+## Iteration 12 — Alibaba Open Code Review (100% File Coverage) Audit & Atomic Remediations — 2026-12-07
+
+[Iteration 12: 100%-coverage Open Code Review audit & atomic remediations](iteration-12-open-code-review/README.md)
+accounts for all `976` tracked entries (`479/479` reviewable code/build/CI/script/test files = `100.00%`, `149,797` LOC + `497` classified non-code entries) on `dev` (`2e69f2b`) and delivers Phases `P151–P158` (`ACCEPTED`) across
+[README](iteration-12-open-code-review/README.md),
+[findings](iteration-12-open-code-review/findings.md), and
+[acceptance](iteration-12-open-code-review/acceptance.md).
+
+## Iteration 11 — BugHunter, Security Audit & Native Performance Remediations — 2026-12-07
+
+[Iteration 11: BugHunter, security audit & performance optimization](iteration-11-bughunter-security-perf/README.md)
+delivers Phases `P140–P150` (`ACCEPTED`, `dcc04f5..2e69f2b`) across
+[README](iteration-11-bughunter-security-perf/README.md),
+[findings](iteration-11-bughunter-security-perf/findings.md), and
+[acceptance](iteration-11-bughunter-security-perf/acceptance.md).
+
 ## Iteration 10 — Align with `fincore v0.5.2`, Cross-Domain Native Acceleration & C++23 Quality — 2026-12-06
 
 [Iteration 10: `fincore v0.5.2` alignment, native C++23 performance & code quality](iteration-10-v052-alignment-perf-quality/README.md)
@@ -72,7 +88,9 @@ Start with the [review findings](review-2026-10-23.md), the
 | 7 | [requirements](iteration-7-latest-fincore-alignment/requirements.md) | [design](iteration-7-latest-fincore-alignment/design.md) | [acceptance](iteration-7-latest-fincore-alignment/acceptance.md) | 94–99: freeze/re-pin, research corrections, compute reuse, export/hash/positions, measured closeout; NOT_RUN |
 | 8 | [requirements](iteration-8-full-python-parity/requirements.md) | [design](iteration-8-full-python-parity/design.md) | [acceptance](iteration-8-full-python-parity/acceptance.md) | 100–110: native parity; see dated execution record above |
 | 9 | [requirements](iteration-9-performance-30x-100x/requirements.md) | [design](iteration-9-performance-30x-100x/design.md) | [acceptance](iteration-9-performance-30x-100x/acceptance.md) | 111–125: delivery closed at user request; formal performance acceptance partial |
-| 10 | [requirements](iteration-10-v052-alignment-perf-quality/requirements.md) | [design](iteration-10-v052-alignment-perf-quality/design.md) | [acceptance](iteration-10-v052-alignment-perf-quality/acceptance.md) | 126–139: `fincore v0.5.2` (`3a47321`) alignment, cross-domain $O(N)$ / SoA / zero-alloc acceleration & C++23 quality governance; NOT_RUN |
+| 10 | [requirements](iteration-10-v052-alignment-perf-quality/requirements.md) | [design](iteration-10-v052-alignment-perf-quality/design.md) | [acceptance](iteration-10-v052-alignment-perf-quality/acceptance.md) | 126–139: `fincore v0.5.2` (`3a47321`) alignment, cross-domain $O(N)$ / SoA / zero-alloc acceleration & C++23 quality governance; ACCEPTED |
+| 11 | [README](iteration-11-bughunter-security-perf/README.md) | [findings](iteration-11-bughunter-security-perf/findings.md) | [acceptance](iteration-11-bughunter-security-perf/acceptance.md) | 140–150: BugHunter, defensive security hardening & Spinu CCD risk parity (`20.90x`); ACCEPTED |
+| 12 | [README](iteration-12-open-code-review/README.md) | [findings](iteration-12-open-code-review/findings.md) | [acceptance](iteration-12-open-code-review/acceptance.md) | 151–158: 100%-coverage (`479/479` files) Open Code Review atomic remediations & CI/CD hardening; ACCEPTED |
 
 ## Verified planning snapshot
 
