@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <utility>
 #include <vector>
 
 namespace fincore {
@@ -15,87 +16,64 @@ namespace {
 
 using detail::portfolio_problem;
 using detail::solver_constraints;
-using detail::solver_objective;
 
 bool positive_semidefinite(std::vector<double> matrix,
                            const std::size_t assets) {
+    double max_diag = 0.0;
     for (std::size_t row = 0; row < assets; ++row) {
         for (std::size_t column = 0; column < assets; ++column) {
-            if (!std::isfinite(matrix[row * assets + column])) {
+            const double val = matrix[row * assets + column];
+            if (!std::isfinite(val)) {
                 return false;
             }
-            if (std::abs(matrix[row * assets + column] -
-                         matrix[column * assets + row]) >
-                1e-10 * std::max(
-                             1.0,
-                             std::abs(matrix[row * assets + column]))) {
+            if (std::abs(val - matrix[column * assets + row]) >
+                1e-10 * std::max(1.0, std::abs(val))) {
                 return false;
             }
         }
+        max_diag = std::max(max_diag, std::abs(matrix[row * assets + row]));
     }
-    for (std::size_t iteration = 0; iteration < 100U * assets * assets;
-         ++iteration) {
-        std::size_t pivot_row = 0U;
-        std::size_t pivot_column = 1U;
-        double maximum = 0.0;
-        for (std::size_t row = 0; row < assets; ++row) {
-            for (std::size_t column = row + 1U; column < assets; ++column) {
-                const double magnitude =
-                    std::abs(matrix[row * assets + column]);
-                if (magnitude > maximum) {
-                    maximum = magnitude;
-                    pivot_row = row;
-                    pivot_column = column;
+    const double scale = std::max(1.0, max_diag);
+    for (std::size_t step = 0; step < assets; ++step) {
+        std::size_t piv = step;
+        double best = matrix[step * assets + step];
+        for (std::size_t i = step; i < assets; ++i) {
+            const double d = matrix[i * assets + i];
+            if (d < -1e-10 * scale) {
+                return false;
+            }
+            if (d > best) {
+                best = d;
+                piv = i;
+            }
+        }
+        if (best <= 1e-13 * scale) {
+            for (std::size_t i = step; i < assets; ++i) {
+                for (std::size_t j = i; j < assets; ++j) {
+                    if (std::abs(matrix[i * assets + j]) > 1e-9 * scale) {
+                        return false;
+                    }
                 }
             }
+            return true;
         }
-        if (maximum < 1e-14) {
-            break;
-        }
-        const double diagonal_difference =
-            matrix[pivot_column * assets + pivot_column] -
-            matrix[pivot_row * assets + pivot_row];
-        const double angle = 0.5 * std::atan2(
-                                       2.0 * matrix[pivot_row * assets +
-                                                   pivot_column],
-                                       diagonal_difference);
-        const double cosine = std::cos(angle);
-        const double sine = std::sin(angle);
-        for (std::size_t index = 0; index < assets; ++index) {
-            if (index == pivot_row || index == pivot_column) {
-                continue;
+        if (piv != step) {
+            for (std::size_t c = 0; c < assets; ++c) {
+                std::swap(matrix[step * assets + c], matrix[piv * assets + c]);
             }
-            const double left = matrix[index * assets + pivot_row];
-            const double right = matrix[index * assets + pivot_column];
-            matrix[index * assets + pivot_row] =
-                cosine * left - sine * right;
-            matrix[pivot_row * assets + index] =
-                matrix[index * assets + pivot_row];
-            matrix[index * assets + pivot_column] =
-                sine * left + cosine * right;
-            matrix[pivot_column * assets + index] =
-                matrix[index * assets + pivot_column];
+            for (std::size_t r = 0; r < assets; ++r) {
+                std::swap(matrix[r * assets + step], matrix[r * assets + piv]);
+            }
         }
-        const double pivot_left =
-            matrix[pivot_row * assets + pivot_row];
-        const double pivot_right =
-            matrix[pivot_column * assets + pivot_column];
-        const double pivot_off =
-            matrix[pivot_row * assets + pivot_column];
-        matrix[pivot_row * assets + pivot_row] =
-            cosine * cosine * pivot_left -
-            2.0 * sine * cosine * pivot_off +
-            sine * sine * pivot_right;
-        matrix[pivot_column * assets + pivot_column] =
-            sine * sine * pivot_left +
-            2.0 * sine * cosine * pivot_off +
-            cosine * cosine * pivot_right;
-        matrix[pivot_row * assets + pivot_column] = 0.0;
-        matrix[pivot_column * assets + pivot_row] = 0.0;
-    }
-    for (std::size_t index = 0; index < assets; ++index) {
-        if (matrix[index * assets + index] < -1e-10) {
-            return false;
+        const double inv_piv = 1.0 / matrix[step * assets + step];
+        for (std::size_t i = step + 1U; i < assets; ++i) {
+            const double factor = matrix[i * assets + step] * inv_piv;
+            for (std::size_t j = i; j < assets; ++j) {
+                const double updated =
+                    matrix[i * assets + j] - factor * matrix[step * assets + j];
+                matrix[i * assets + j] = updated;
+                matrix[j * assets + i] = updated;
+            }
         }
     }
     return true;
@@ -122,58 +100,6 @@ frontier_point_diagnostics diagnostics_for(
             constraints.target_return);
     }
     return diagnostics;
-}
-
-solver_objective variance_objective(const portfolio_problem& problem) {
-    solver_objective objective;
-    objective.value = [&problem](const std::vector<double>& weights) {
-        return detail::portfolio_variance(problem, weights);
-    };
-    objective.gradient = [&problem](const std::vector<double>& weights) {
-        auto gradient = detail::covariance_product(problem, weights);
-        for (double& value : gradient) {
-            value *= 2.0;
-        }
-        return gradient;
-    };
-    return objective;
-}
-
-solver_objective sharpe_objective(const portfolio_problem& problem,
-                                  const double risk_free_rate) {
-    const std::size_t assets = problem.mean.size();
-    solver_objective objective;
-    objective.value = [&problem, risk_free_rate](
-                          const std::vector<double>& weights) {
-        const double volatility =
-            detail::portfolio_volatility(problem, weights);
-        if (volatility <= 1e-12) {
-            return 1e6;
-        }
-        return -(detail::portfolio_return(problem, weights) -
-                 risk_free_rate) /
-               volatility;
-    };
-    objective.gradient = [&problem, risk_free_rate, assets](
-                             const std::vector<double>& weights) {
-        const double volatility =
-            detail::portfolio_volatility(problem, weights);
-        if (volatility <= 1e-12) {
-            return std::vector<double>(assets, 0.0);
-        }
-        const double excess =
-            detail::portfolio_return(problem, weights) - risk_free_rate;
-        const auto marginal = detail::covariance_product(problem, weights);
-        std::vector<double> gradient(assets, 0.0);
-        for (std::size_t index = 0; index < assets; ++index) {
-            gradient[index] =
-                -(problem.mean[index] * volatility -
-                  excess * marginal[index] / volatility) /
-                (volatility * volatility);
-        }
-        return gradient;
-    };
-    return objective;
 }
 
 }  // namespace
@@ -227,32 +153,23 @@ efficient_frontier_result efficient_frontier(
     result.asset_names = problem.asset_names;
     result.periods_per_year = config.periods_per_year;
 
-    std::vector<double> hessian(assets * assets, 0.0);
-    for (std::size_t index = 0; index < assets * assets; ++index) {
-        hessian[index] = 2.0 * problem.covariance[index];
-    }
     const std::vector<double> linear(assets, 0.0);
     const std::vector<double> start(assets,
                                     1.0 / static_cast<double>(assets));
-    detail::projected_gradient_options qp_options;
-    qp_options.gradient_tolerance = 1e-12;
-    qp_options.step_tolerance = 1e-16;
-    qp_options.max_iterations = 50000U;
-    const auto mv = detail::minimize_quadratic_on_simplex(
-        hessian, linear, start, qp_options);
-    detail::validate_weights(problem, constraints, mv.parameters,
+    const auto mv_weights =
+        detail::solve_box_equality_qp(problem, constraints, linear, start);
+    detail::validate_weights(problem, constraints, mv_weights,
                              "min_variance");
-    result.min_variance.weights = mv.parameters;
+    result.min_variance.weights = mv_weights;
     result.min_variance.expected_return =
-        detail::portfolio_return(problem, mv.parameters);
+        detail::portfolio_return(problem, mv_weights);
     result.min_variance.volatility =
-        detail::portfolio_volatility(problem, mv.parameters);
+        detail::portfolio_volatility(problem, mv_weights);
     result.min_variance_diagnostics = diagnostics_for(
-        problem, constraints, mv.parameters, frontier_solver::min_variance);
+        problem, constraints, mv_weights, frontier_solver::min_variance);
 
-    const auto ms = detail::minimize_projected(
-        problem, constraints,
-        sharpe_objective(problem, config.risk_free_rate), start);
+    const auto ms = detail::solve_max_sharpe_box(
+        problem, constraints, config.risk_free_rate, mv_weights);
     detail::validate_weights(problem, constraints, ms, "max_sharpe");
     result.max_sharpe.weights = ms;
     result.max_sharpe.expected_return =
@@ -267,25 +184,11 @@ efficient_frontier_result efficient_frontier(
     result.max_sharpe_diagnostics = diagnostics_for(
         problem, constraints, ms, frontier_solver::projected_gradient);
 
-    std::vector<std::size_t> order(assets);
-    std::iota(order.begin(), order.end(), 0U);
-    std::stable_sort(order.begin(), order.end(),
-                     [&problem](const std::size_t left,
-                                const std::size_t right) {
-                         return problem.mean[left] > problem.mean[right];
-                     });
-    std::vector<double> maximum_weights(assets, constraints.lower);
-    double remaining = 1.0 - static_cast<double>(assets) * constraints.lower;
-    const double capacity = constraints.upper - constraints.lower;
-    for (const std::size_t asset : order) {
-        const double allocation = std::min(capacity, remaining);
-        maximum_weights[asset] += allocation;
-        remaining -= allocation;
-        if (remaining <= 1e-14) {
-            break;
-        }
-    }
-    if (remaining > 1e-10) {
+    const auto maximum_weights = detail::greedy_bounded_return_portfolio(
+        problem, constraints.lower, constraints.upper, true);
+    const double sum_max =
+        std::accumulate(maximum_weights.begin(), maximum_weights.end(), 0.0);
+    if (std::abs(sum_max - 1.0) > 1e-10) {
         throw optimization_error{
             "weight bounds cannot produce a fully invested portfolio"};
     }
@@ -303,7 +206,7 @@ efficient_frontier_result efficient_frontier(
     result.frontier_weights.resize(config.n_points);
     result.frontier_diagnostics.reserve(config.n_points);
 
-    std::vector<double> previous = mv.parameters;
+    std::vector<double> previous = mv_weights;
     for (std::size_t point = 0; point < config.n_points; ++point) {
         const double fraction =
             static_cast<double>(point) /
@@ -313,10 +216,10 @@ efficient_frontier_result efficient_frontier(
         std::vector<double> weights;
         frontier_solver solver = frontier_solver::projected_gradient;
         if (degenerate) {
-            weights = mv.parameters;
+            weights = mv_weights;
             solver = frontier_solver::min_variance_degenerate;
         } else if (point == 0U) {
-            weights = mv.parameters;
+            weights = mv_weights;
             solver = frontier_solver::min_variance;
         } else if (point + 1U == config.n_points) {
             weights = maximum_weights;
@@ -325,9 +228,8 @@ efficient_frontier_result efficient_frontier(
             solver_constraints target_constraints = constraints;
             target_constraints.has_target_return = true;
             target_constraints.target_return = target;
-            weights = detail::minimize_projected(
-                problem, target_constraints,
-                variance_objective(problem), previous);
+            weights = detail::solve_box_equality_qp(
+                problem, target_constraints, linear, previous);
             detail::validate_weights(problem, target_constraints, weights,
                                      "frontier_point");
         }

@@ -53,6 +53,26 @@ struct solver_objective {
     std::function<std::vector<double>(const std::vector<double>&)> gradient;
 };
 
+std::vector<double> greedy_bounded_return_portfolio(
+    const portfolio_problem& problem, double lower, double upper,
+    bool maximize_return);
+
+// Second-order primal active-set QP solver for:
+//   min_w  w^T Sigma w + linear^T w
+//   s.t.   1^T w == 1, (optional) mu^T w == target_return, lower <= w_i <= upper
+std::vector<double> solve_box_equality_qp(
+    const portfolio_problem& problem,
+    const solver_constraints& constraints,
+    const std::vector<double>& linear,
+    const std::vector<double>& start);
+
+// Exact frontier-envelope + active-set QP solver for max Sharpe under box bounds.
+std::vector<double> solve_max_sharpe_box(
+    const portfolio_problem& problem,
+    const solver_constraints& constraints,
+    double risk_free_rate,
+    const std::vector<double>& start);
+
 std::vector<double> minimize_projected(const portfolio_problem& problem,
                                        const solver_constraints& constraints,
                                        const solver_objective& objective,

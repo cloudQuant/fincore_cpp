@@ -370,4 +370,55 @@ TEST(OptimizationPortfolio, RejectsInvalidInputs) {
                  fincore::input_error);
 }
 
+TEST(OptimizationPortfolio, TwentyAssetActiveSetFrontierIsConvexAndExact) {
+    std::vector<fincore::timestamp> index(252);
+    for (int t = 0; t < 252; ++t) {
+        index[static_cast<std::size_t>(t)] = static_cast<fincore::timestamp>(t + 1);
+    }
+    fincore::dataframe frame;
+    frame.load_index(std::move(index));
+    for (int a = 0; a < 20; ++a) {
+        std::vector<double> col(252);
+        for (int t = 0; t < 252; ++t) {
+            col[static_cast<std::size_t>(t)] =
+                0.00015 * (a - 5) +
+                0.012 * std::sin((t + 1) * (0.31 + 0.07 * a)) +
+                0.006 * std::cos((t + 1) * (0.17 + 0.05 * a));
+        }
+        const std::string name = "S" + std::to_string(a);
+        frame.load_column<double>(name.c_str(), std::move(col),
+                                  hmdf::nan_policy::dont_pad_with_nans);
+    }
+
+    fincore::frontier_config cfg;
+    cfg.n_points = 25U;
+    cfg.risk_free_rate = 0.015;
+    cfg.short_allowed = false;
+    cfg.max_weight = 0.25;
+    cfg.periods_per_year = 252.0;
+
+    const auto ef = fincore::efficient_frontier(frame, cfg);
+    ASSERT_EQ(ef.frontier_returns.size(), 25U);
+    ASSERT_EQ(ef.frontier_volatilities.size(), 25U);
+    for (std::size_t i = 0; i < 25U; ++i) {
+        EXPECT_LE(ef.frontier_diagnostics[i].sum_residual, 1e-12);
+        EXPECT_LE(ef.frontier_diagnostics[i].lower_bound_residual, 1e-12);
+        EXPECT_LE(ef.frontier_diagnostics[i].upper_bound_residual, 1e-12);
+        EXPECT_LE(ef.frontier_diagnostics[i].target_return_residual, 1e-11);
+        if (i > 0U) {
+            EXPECT_GE(ef.frontier_returns[i], ef.frontier_returns[i - 1U] - 1e-12);
+            EXPECT_GE(ef.frontier_volatilities[i],
+                      ef.frontier_volatilities[i - 1U] - 1e-10);
+        }
+        if (i >= 2U) {
+            const double v0 = ef.frontier_volatilities[i - 2U];
+            const double v1 = ef.frontier_volatilities[i - 1U];
+            const double v2 = ef.frontier_volatilities[i];
+            // Standard deviation sigma*(R) is convex on [R_mv, R_max].
+            EXPECT_LE(v1, 0.5 * (v0 + v2) + 1e-9);
+        }
+        EXPECT_LE(ef.frontier_sharpe[i], ef.max_sharpe_ratio + 1e-8);
+    }
+}
+
 }  // namespace

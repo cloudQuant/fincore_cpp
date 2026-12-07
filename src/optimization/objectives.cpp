@@ -212,28 +212,36 @@ portfolio_optimization_result optimize_portfolio(
             "weight bounds are infeasible for a fully invested portfolio"};
     }
 
+    const std::vector<double> start(
+        problem.mean.size(),
+        1.0 / static_cast<double>(problem.mean.size()));
+    const std::vector<double> zero_linear(problem.mean.size(), 0.0);
+
     if (config.objective == portfolio_objective::target_risk) {
         solver_constraints equality = constraints;
         equality.has_target_volatility = false;
-        const auto minimum = detail::minimize_projected(
-            problem, equality,
-            make_objective(problem,
-                           {portfolio_objective::min_variance}),
-            std::vector<double>(problem.mean.size(),
-                                1.0 / static_cast<double>(
-                                          problem.mean.size())));
+        const auto minimum =
+            equality.sectors.empty()
+                ? detail::solve_box_equality_qp(problem, equality,
+                                                zero_linear, start)
+                : detail::minimize_projected(
+                      problem, equality,
+                      make_objective(problem,
+                                     {portfolio_objective::min_variance}),
+                      start);
         const double minimum_volatility =
             detail::portfolio_volatility(problem, minimum);
         solver_constraints maximization = constraints;
         maximization.has_target_volatility = false;
         const auto maximum =
-            detail::minimize_projected(
-                problem, maximization,
-                make_objective(problem,
-                               {portfolio_objective::target_risk}),
-                std::vector<double>(problem.mean.size(),
-                                    1.0 / static_cast<double>(
-                                              problem.mean.size())));
+            maximization.sectors.empty()
+                ? detail::greedy_bounded_return_portfolio(
+                      problem, maximization.lower, maximization.upper, true)
+                : detail::minimize_projected(
+                      problem, maximization,
+                      make_objective(problem,
+                                     {portfolio_objective::target_risk}),
+                      start);
         const double maximum_volatility =
             detail::portfolio_volatility(problem, maximum);
         const double target = *config.target_volatility;
@@ -244,24 +252,16 @@ portfolio_optimization_result optimize_portfolio(
         }
     }
 
-    std::vector<double> start(problem.mean.size(),
-                              1.0 / static_cast<double>(
-                                        problem.mean.size()));
     std::vector<double> weights;
-    if (config.objective == portfolio_objective::min_variance &&
-        constraints.sectors.empty()) {
-        std::vector<double> hessian(problem.covariance.size(), 0.0);
-        for (std::size_t index = 0; index < hessian.size(); ++index) {
-            hessian[index] = 2.0 * problem.covariance[index];
-        }
-        const std::vector<double> linear(problem.mean.size(), 0.0);
-        detail::projected_gradient_options options;
-        options.gradient_tolerance = 1e-12;
-        options.step_tolerance = 1e-16;
-        options.max_iterations = 50000U;
-        weights = detail::minimize_quadratic_on_simplex(
-                      hessian, linear, start, options)
-                      .parameters;
+    if (constraints.sectors.empty() &&
+        (config.objective == portfolio_objective::min_variance ||
+         config.objective == portfolio_objective::target_return)) {
+        weights = detail::solve_box_equality_qp(
+            problem, constraints, zero_linear, start);
+    } else if (constraints.sectors.empty() &&
+               config.objective == portfolio_objective::max_sharpe) {
+        weights = detail::solve_max_sharpe_box(
+            problem, constraints, config.risk_free_rate, start);
     } else {
         weights = detail::minimize_projected(
             problem, constraints, make_objective(problem, config), start);
