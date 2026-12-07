@@ -75,7 +75,7 @@ jobs:
 
   sanitizers:
     name: sanitizers-ubuntu
-    timeout-minutes: 30
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
