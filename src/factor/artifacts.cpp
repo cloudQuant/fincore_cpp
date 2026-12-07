@@ -476,8 +476,8 @@ std::string quantile_cumulative_chart::to_svg() const {
     frame.y_label = y_label;
     std::vector<double> xs;
     std::vector<double> ys;
-    for (const cumulative_quantile_series& series : series) {
-        for (const double value : series.values) {
+    for (const cumulative_quantile_series& item : series) {
+        for (const double value : item.values) {
             if (!std::isfinite(value)) {
                 continue;
             }

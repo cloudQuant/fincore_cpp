@@ -185,9 +185,9 @@ dense_array validate_finite_array(const dense_array &value,
 
 dense_array
 native_backend::as_float_array(const dense_array &value,
-                               const std::string_view name,
+                               const std::string_view value_name,
                                const std::optional<std::int64_t> ndim) const {
-  return validate_finite_array(value, name, 1, ndim);
+  return validate_finite_array(value, value_name, 1, ndim);
 }
 
 dense_array native_backend::cumulative_product(const dense_array &value) const {

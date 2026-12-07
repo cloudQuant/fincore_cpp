@@ -475,7 +475,7 @@ factor_time_information_table monthly_information(
     return table;
 }
 
-quantile_return_table select_group_rows(
+[[maybe_unused]] quantile_return_table select_group_rows(
     const quantile_return_table& table, const std::string& group) {
     quantile_return_table selected;
     selected.labels = table.labels;
@@ -496,7 +496,7 @@ quantile_return_table select_group_rows(
     return selected;
 }
 
-quantile_date_return_table select_group_rows(
+[[maybe_unused]] quantile_date_return_table select_group_rows(
     const quantile_date_return_table& table, const std::string& group) {
     quantile_date_return_table selected;
     selected.quantiles = table.quantiles;
@@ -524,7 +524,7 @@ quantile_date_return_table select_group_rows(
     return selected;
 }
 
-factor_ic_table select_group_rows(const factor_ic_table& table,
+[[maybe_unused]] factor_ic_table select_group_rows(const factor_ic_table& table,
                                   const std::string& group) {
     factor_ic_table selected;
     selected.labels = table.labels;
@@ -563,7 +563,7 @@ factor_ic_summary select_group_rows(const factor_ic_summary& summary,
     return selected;
 }
 
-std::vector<factor_spread_row> select_group_rows(
+[[maybe_unused]] std::vector<factor_spread_row> select_group_rows(
     const quantile_spread_result& spread, const std::string& group) {
     std::vector<factor_spread_row> selected;
     for (std::size_t row = 0; row < spread.labels.size(); ++row) {
@@ -575,7 +575,7 @@ std::vector<factor_spread_row> select_group_rows(
     return selected;
 }
 
-factor_time_information_table select_group_rows(
+[[maybe_unused]] factor_time_information_table select_group_rows(
     const factor_time_information_table& table, const std::string& group) {
     factor_time_information_table selected;
     selected.frequency = table.frequency;
@@ -700,7 +700,7 @@ static factor_analysis_model analyze_factor_impl(
         for (std::size_t label = 0; label < spread.labels.size(); ++label) {
             model.mean_return_spread.push_back(
                 {spread.labels[label], spread.spreads[label],
-                 spread.standard_errors[label]});
+                 spread.standard_errors[label], {}});
         }
     }
 

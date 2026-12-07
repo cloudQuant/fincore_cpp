@@ -185,10 +185,17 @@ TEST(ReportModels, RejectsMalformedAndNonFiniteValues) {
 }
 
 TEST(ReportModels, AppendedFieldsPreservePriorAggregateInitializers) {
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#endif
     const fincore::report_section section{
         "s", "title", {}, {}, {}, {}};
     const fincore::report_document document{
         "domain", "title", {section}, {}, 1};
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
     EXPECT_EQ(section.units.size(), 0U);
     EXPECT_EQ(section.legends.size(), 0U);

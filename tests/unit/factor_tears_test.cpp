@@ -115,10 +115,10 @@ TEST(FactorTears, SpreadUsesPeriodCategoriesWhenThereAreMoreLabelsThanDates) {
   model.mean_returns_by_quantile.labels = {"1D", "5D", "10D", "20D"};
   model.mean_returns_by_quantile.means = {-0.01, -0.02, -0.03, -0.04,
                                           0.01,  0.02,  0.03,  0.04};
-  model.mean_return_spread = {{"1D", 0.02, 0.0},
-                              {"5D", 0.04, 0.0},
-                              {"10D", 0.06, 0.0},
-                              {"20D", 0.08, 0.0}};
+  model.mean_return_spread = {{"1D", 0.02, 0.0, {}},
+                              {"5D", 0.04, 0.0, {}},
+                              {"10D", 0.06, 0.0, {}},
+                              {"20D", 0.08, 0.0, {}}};
 
   const auto charts = fincore::build_factor_tear_charts(model);
 

@@ -16,7 +16,7 @@
 namespace fincore {
 namespace {
 
-constexpr double page_width = 595.0;
+[[maybe_unused]] constexpr double page_width = 595.0;
 constexpr double page_height = 842.0;
 constexpr double margin_left = 28.0;
 constexpr double margin_right = 567.0;

@@ -223,7 +223,8 @@ std::uint32_t crc32_of(const std::string& data) {
         return values;
     }();
     std::uint32_t crc = 0xFFFFFFFFU;
-    for (const unsigned char character : data) {
+    for (const char raw_ch : data) {
+        const auto character = static_cast<unsigned char>(raw_ch);
         crc = table[(crc ^ character) & 0xFFU] ^ (crc >> 8U);
     }
     return crc ^ 0xFFFFFFFFU;
@@ -394,7 +395,8 @@ std::string truncate_utf8_sheet_units(const std::string_view valid_utf8,
 std::string fold_sheet_name(const std::string_view name) {
     std::string folded;
     folded.reserve(name.size());
-    for (const unsigned char ch : name) {
+    for (const char raw_ch : name) {
+        const auto ch = static_cast<unsigned char>(raw_ch);
         folded.push_back((ch >= 'A' && ch <= 'Z')
                              ? static_cast<char>(ch - 'A' + 'a')
                              : static_cast<char>(ch));

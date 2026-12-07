@@ -448,7 +448,7 @@ void append_fixed(std::string &out, const double value, const int precision) {
   out.append(buf, static_cast<std::size_t>(res.ptr - buf));
 }
 
-std::string format_fixed(const double value, const int precision) {
+[[maybe_unused]] std::string format_fixed(const double value, const int precision) {
   std::string out;
   append_fixed(out, value, precision);
   return out;

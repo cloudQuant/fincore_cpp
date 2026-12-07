@@ -22,7 +22,7 @@ fincore::prepared_factor_data tiny_prepared() {
     fincore::prepared_factor_data data;
     data.forward_labels = {"1D", "3D"};
     const auto start = fincore::utc_timestamp(2022, 1, 3);
-    const auto day = 86'400'000'000'000LL;
+    constexpr auto day = 86'400'000'000'000LL;
     const char* assets[] = {"A", "B", "C"};
     for (int date = 0; date < 3; ++date) {
         for (int asset = 0; asset < 3; ++asset) {
@@ -55,7 +55,6 @@ TEST(FactorPortfolio, BuildsOverlappingGrossNormalizedPositions) {
     const auto raw = fincore::factor_positions(data, "3D");
     // 2022-01-03..05 trades plus 01-06, 01-07 and 01-10 business-day expiries.
     ASSERT_EQ(raw.size(), 18U);
-    const auto day = 86'400'000'000'000LL;
     const auto start = fincore::utc_timestamp(2022, 1, 3);
     double gross = 0.0;
     for (const auto& row : raw) {

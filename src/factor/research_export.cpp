@@ -86,7 +86,7 @@ void append_row_text(std::string& line,
     line.push_back('\n');
 }
 
-std::string row_text(const std::vector<std::string>& cells) {
+[[maybe_unused]] std::string row_text(const std::vector<std::string>& cells) {
     std::string line;
     append_row_text(line, cells);
     return line;

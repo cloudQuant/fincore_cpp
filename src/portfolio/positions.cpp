@@ -803,7 +803,8 @@ exposure_bundle compute_volume_exposures(
     }
     return {make_frame(index, {{"exposure", std::move(long_values)}}),
             make_frame(index, {{"exposure", std::move(short_values)}}),
-            make_frame(index, {{"exposure", std::move(gross_values)}})};
+            make_frame(index, {{"exposure", std::move(gross_values)}}),
+            dataframe{}};
 }
 
 }  // namespace fincore

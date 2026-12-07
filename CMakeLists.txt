@@ -21,8 +21,11 @@ set(FINCORE_IMGUI_SOURCE_DIR ""
 option(FINCORE_BUILD_TESTING "Build fincore tests" ON)
 option(FINCORE_BUILD_IMPLOT "Build the ImPlot adapter" OFF)
 option(FINCORE_BUILD_IMPLOT_DEMO "Build the ImPlot demo" OFF)
+option(FINCORE_ENABLE_STRICT_WARNINGS "Enable strict compiler warnings for fincore targets" ON)
+option(FINCORE_WARNINGS_AS_ERRORS "Treat compiler warnings on fincore targets as errors" OFF)
 option(FINCORE_ENABLE_ASAN "Enable AddressSanitizer for fincore targets" OFF)
 option(FINCORE_ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer for fincore targets" OFF)
+option(FINCORE_ENABLE_ORACLE_CTEST "Register Python oracle probe verification in CTest" OFF)
 
 if(NOT FINCORE_DATAFRAME_SOURCE_DIR AND
    EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/DataFrame/CMakeLists.txt")
@@ -39,6 +42,7 @@ endif()
 
 include(cmake/fincore_dependencies.cmake)
 include(cmake/fincore_report_assets.cmake)
+include(cmake/fincore_warnings.cmake)
 include(cmake/fincore_sanitizers.cmake)
 
 # Source-built dependencies share MSVC's STL annotation setting. An imported
@@ -49,6 +53,7 @@ if(NOT _fincore_dataframe_target)
 endif()
 get_target_property(_fincore_dataframe_imported ${_fincore_dataframe_target} IMPORTED)
 if(NOT _fincore_dataframe_imported)
+    set_target_properties(${_fincore_dataframe_target} PROPERTIES SYSTEM TRUE)
     fincore_enable_sanitizers(${_fincore_dataframe_target})
 endif()
 
@@ -183,31 +188,37 @@ target_include_directories(fincore PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
+fincore_enable_warnings(fincore)
 fincore_enable_sanitizers(fincore)
 
 add_executable(fincore_factor_benchmark EXCLUDE_FROM_ALL
     benchmarks/factor_pipeline_benchmark.cpp)
 target_link_libraries(fincore_factor_benchmark PRIVATE fincore)
+fincore_enable_warnings(fincore_factor_benchmark)
 fincore_enable_sanitizers(fincore_factor_benchmark)
 
 add_executable(fincore_report_render EXCLUDE_FROM_ALL
     examples/render_factor_report.cpp)
 target_link_libraries(fincore_report_render PRIVATE fincore)
+fincore_enable_warnings(fincore_report_render)
 fincore_enable_sanitizers(fincore_report_render)
 
 add_executable(fincore_i8_artifacts EXCLUDE_FROM_ALL
     examples/render_iteration8_artifacts.cpp)
 target_link_libraries(fincore_i8_artifacts PRIVATE fincore)
+fincore_enable_warnings(fincore_i8_artifacts)
 fincore_enable_sanitizers(fincore_i8_artifacts)
 
 add_executable(fincore_alpha003_research EXCLUDE_FROM_ALL
     benchmarks/alpha003_a_stocks/cpp/alpha003_research.cpp)
 target_link_libraries(fincore_alpha003_research PRIVATE fincore)
+fincore_enable_warnings(fincore_alpha003_research)
 fincore_enable_sanitizers(fincore_alpha003_research)
 
 add_executable(fincore_research_detailed_oracle EXCLUDE_FROM_ALL
     tests/oracle/research_detailed_probe.cpp)
 target_link_libraries(fincore_research_detailed_oracle PRIVATE fincore)
+fincore_enable_warnings(fincore_research_detailed_oracle)
 fincore_enable_sanitizers(fincore_research_detailed_oracle)
 
 if (FINCORE_BUILD_IMPLOT_DEMO AND NOT FINCORE_BUILD_IMPLOT)

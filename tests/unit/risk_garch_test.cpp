@@ -38,7 +38,8 @@ std::vector<double> garch_fixture() {
     double variance =
         5e-5 + 0.1 * shock_variance + 0.8 * shock_variance;
     for (int index = 0; index < count; ++index) {
-        const double eps = shocks[index] * std::sqrt(variance);
+        const double eps =
+            shocks[static_cast<std::size_t>(index)] * std::sqrt(variance);
         values.push_back(eps);
         variance = 5e-5 + 0.1 * eps * eps + 0.8 * variance;
     }

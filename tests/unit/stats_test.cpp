@@ -677,7 +677,8 @@ std::vector<fincore::timestamp> turtle_index(int year, int month, int day,
     constexpr std::int64_t nanoseconds_per_day = 86'400'000'000'000LL;
     std::vector<fincore::timestamp> index;
     index.reserve(static_cast<std::size_t>(count));
-    const fincore::timestamp start = fincore::utc_timestamp(year, month, day);
+    const fincore::timestamp start = fincore::utc_timestamp(
+        year, static_cast<unsigned>(month), static_cast<unsigned>(day));
     for (int position = 0; position < count; ++position) {
         index.push_back(start + position * nanoseconds_per_day);
     }

@@ -394,18 +394,18 @@ std::string runtime_value_digest(const runtime_value& value) {
     typed_digest_builder digest{"runtime_value"};
     if (std::holds_alternative<std::monostate>(value.data)) {
         digest.string_field("value_type", "null");
-    } else if (const auto* item = std::get_if<bool>(&value.data)) {
+    } else if (const auto* bool_item = std::get_if<bool>(&value.data)) {
         digest.string_field("value_type", "bool");
-        digest.bool_field("value", *item);
-    } else if (const auto* item = std::get_if<std::int64_t>(&value.data)) {
+        digest.bool_field("value", *bool_item);
+    } else if (const auto* int_item = std::get_if<std::int64_t>(&value.data)) {
         digest.string_field("value_type", "int64");
-        digest.signed_field("value", *item);
-    } else if (const auto* item = std::get_if<double>(&value.data)) {
+        digest.signed_field("value", *int_item);
+    } else if (const auto* dbl_item = std::get_if<double>(&value.data)) {
         digest.string_field("value_type", "double");
-        digest.double_field("value", *item);
-    } else if (const auto* item = std::get_if<std::string>(&value.data)) {
+        digest.double_field("value", *dbl_item);
+    } else if (const auto* str_item = std::get_if<std::string>(&value.data)) {
         digest.string_field("value_type", "string");
-        digest.string_field("value", *item);
+        digest.string_field("value", *str_item);
     } else if (const auto* frame = std::get_if<dataframe>(&value.data)) {
         digest.string_field("value_type", "dataframe");
         digest.size_field("index.size", frame->get_index().size());

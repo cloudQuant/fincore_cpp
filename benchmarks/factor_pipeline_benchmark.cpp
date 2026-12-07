@@ -188,8 +188,8 @@ public:
     }
 
     void add_bytes(const std::string_view value) noexcept {
-        for (const unsigned char byte : value) {
-            add_byte(byte);
+        for (const char ch : value) {
+            add_byte(static_cast<std::uint8_t>(static_cast<unsigned char>(ch)));
         }
     }
 
@@ -228,7 +228,8 @@ private:
 std::string json_quote(const std::string_view value) {
     std::ostringstream output;
     output << '"';
-    for (const unsigned char byte : value) {
+    for (const char ch : value) {
+        const auto byte = static_cast<unsigned char>(ch);
         switch (byte) {
             case '"': output << "\\\""; break;
             case '\\': output << "\\\\"; break;
@@ -1151,9 +1152,9 @@ void run_returns_case(const options& args) {
     std::ostringstream details;
     details << "{\"output_count\":" << result_values.size()
             << ",\"semantic_values\":[";
-    for (std::size_t index = 0; index < result_values.size(); ++index) {
-        if (index != 0U) details << ',';
-        details << json_number(result_values[index]);
+    for (std::size_t pos = 0; pos < result_values.size(); ++pos) {
+        if (pos != 0U) details << ',';
+        details << json_number(result_values[pos]);
     }
     details << "]}";
     std::cout << case_result_json(args.case_name, workload, input_digest,

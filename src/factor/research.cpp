@@ -978,11 +978,11 @@ static research_result evaluate_with_table(
             label_indices.push_back(period_index);
             continue;
         }
-        const std::string label =
+        const std::string period_label =
             std::to_string(spec.periods[period_index]) + "D";
         const auto found = std::find(precomputed_returns.labels.begin(),
                                      precomputed_returns.labels.end(),
-                                     label);
+                                     period_label);
         if (found != precomputed_returns.labels.end()) {
             label_indices.push_back(static_cast<std::size_t>(
                 found - precomputed_returns.labels.begin()));
@@ -991,7 +991,7 @@ static research_result evaluate_with_table(
             label_indices.push_back(period_index);
         } else {
             throw factor_data_error{
-                "precomputed returns are missing period " + label};
+                "precomputed returns are missing period " + period_label};
         }
     }
     quantization_config quantile_config;
@@ -999,9 +999,10 @@ static research_result evaluate_with_table(
     quantile_config.no_raise = spec.max_loss != 0.0;
     multi_horizon_prepared_factor_data prepared;
     for (const std::size_t label_index : label_indices) {
-        const std::string& label = precomputed_returns.labels[label_index];
+        const std::string& horizon_label =
+            precomputed_returns.labels[label_index];
         prepared_factor_data horizon;
-        horizon.forward_labels = {label};
+        horizon.forward_labels = {horizon_label};
         // Quantile buckets are assigned on the cross-section that has a
         // forward return for this horizon, matching the Python research
         // contract. Binning the whole panel would shift edges on dates with
@@ -1047,10 +1048,11 @@ static research_result evaluate_with_table(
         }
         if (horizon.rows.empty()) {
             throw factor_data_error{
-                "precomputed returns produced no prepared rows for " + label};
+                "precomputed returns produced no prepared rows for " +
+                horizon_label};
         }
         prepared.by_horizon.push_back(
-            {label, std::move(horizon)});
+            {horizon_label, std::move(horizon)});
     }
     auto result = assemble_research(prepared, spec);
     result.manifest["label"] = label;

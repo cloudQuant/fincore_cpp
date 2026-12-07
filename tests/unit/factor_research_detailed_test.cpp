@@ -1780,7 +1780,7 @@ TEST(FactorResearchDetailed,
     const std::vector<std::string> assets{"A", "B", "C"};
 
     fincore::factor_series factors;
-    const auto add_factor = [&factors, start, day](const int date,
+    const auto add_factor = [&factors, start](const int date,
                                                    const std::string& asset,
                                                    const double value) {
         factors.dates.push_back(
@@ -1833,7 +1833,7 @@ TEST(FactorResearchDetailed,
     // These are the whole-panel average ranks, including the empty date as
     // three NaN rows, before that helper's idempotent second rank pass.
     fincore::prepared_factor_data reference_panel;
-    const auto add_reference = [&reference_panel, start, day](
+    const auto add_reference = [&reference_panel, start](
                                   const int date, const std::string& asset,
                                   const double rank) {
         fincore::factor_row row;

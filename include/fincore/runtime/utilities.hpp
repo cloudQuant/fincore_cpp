@@ -55,13 +55,15 @@ public:
   static constexpr std::string_view name{"native"};
 
   dense_array
-  as_float_array(const dense_array &value, std::string_view name = "value",
+  as_float_array(const dense_array &value,
+                 std::string_view value_name = "value",
                  std::optional<std::int64_t> ndim = std::nullopt) const;
 
   template <typename T>
     requires std::is_arithmetic_v<T>
   dense_array
-  as_float_array(const std::vector<T> &value, std::string_view name = "value",
+  as_float_array(const std::vector<T> &value,
+                 std::string_view value_name = "value",
                  std::optional<std::int64_t> ndim = std::nullopt) const {
     std::vector<double> converted;
     converted.reserve(value.size());
@@ -69,7 +71,7 @@ public:
       converted.push_back(static_cast<double>(item));
     }
     return as_float_array(dense_array{std::move(converted), {value.size()}},
-                          name, ndim);
+                          value_name, ndim);
   }
 
   dense_array cumulative_product(const dense_array &value) const;

@@ -114,12 +114,14 @@ dataframe materialize_returns_slice(const std::vector<timestamp>& index,
                                     const std::size_t start,
                                     const std::size_t count,
                                     const std::string& returns_column_name) {
+    const auto off = static_cast<std::ptrdiff_t>(start);
+    const auto end_off = static_cast<std::ptrdiff_t>(start + count);
     dataframe result;
-    result.load_index(std::vector<timestamp>{index.begin() + start,
-                                             index.begin() + start + count});
+    result.load_index(std::vector<timestamp>{index.begin() + off,
+                                             index.begin() + end_off});
     result.load_column<double>(
         returns_column_name.c_str(),
-        std::vector<double>{values.begin() + start, values.begin() + start + count},
+        std::vector<double>{values.begin() + off, values.begin() + end_off},
         hmdf::nan_policy::dont_pad_with_nans);
     return result;
 }
@@ -130,14 +132,16 @@ dataframe materialize_factor_slice(
     const std::vector<std::span<const double>>& factor_values,
     const std::size_t start,
     const std::size_t count) {
+    const auto off = static_cast<std::ptrdiff_t>(start);
+    const auto end_off = static_cast<std::ptrdiff_t>(start + count);
     dataframe result;
-    result.load_index(std::vector<timestamp>{index.begin() + start,
-                                             index.begin() + start + count});
+    result.load_index(std::vector<timestamp>{index.begin() + off,
+                                             index.begin() + end_off});
     for (std::size_t factor = 0; factor < factor_names.size(); ++factor) {
         const auto values = factor_values[factor];
         result.load_column<double>(
             factor_names[factor].c_str(),
-            std::vector<double>{values.begin() + start, values.begin() + start + count},
+            std::vector<double>{values.begin() + off, values.begin() + end_off},
             hmdf::nan_policy::dont_pad_with_nans);
     }
     return result;

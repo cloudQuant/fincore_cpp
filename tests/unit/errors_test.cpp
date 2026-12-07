@@ -97,9 +97,10 @@ TEST(ErrorsTest, SafeDivideSqrtAndNanHelpers) {
 TEST(ErrorsTest, HandleNumericalErrorWrapsAndPassesThrough) {
   const auto wrapped = [&]() -> int {
     try {
-      return fincore::handle_numerical_error("kernel", []() -> double {
-        throw std::domain_error("domain");
-      });
+      return static_cast<int>(
+          fincore::handle_numerical_error("kernel", []() -> double {
+            throw std::domain_error("domain");
+          }));
     } catch (const fincore::fincore_error& error) {
       EXPECT_EQ(error.category(), "NumericalError");
       EXPECT_EQ(error.info().fields.at("operation"), "kernel");
@@ -111,10 +112,11 @@ TEST(ErrorsTest, HandleNumericalErrorWrapsAndPassesThrough) {
 
   const auto passthrough = [&]() -> int {
     try {
-      return fincore::handle_numerical_error("kernel", []() -> double {
-        throw fincore::fincore_error{
-            fincore::validation_error("already structured")};
-      });
+      return static_cast<int>(
+          fincore::handle_numerical_error("kernel", []() -> double {
+            throw fincore::fincore_error{
+                fincore::validation_error("already structured")};
+          }));
     } catch (const fincore::fincore_error& error) {
       EXPECT_EQ(error.category(), "ValidationError");
       return 1;

@@ -902,9 +902,9 @@ extreme_risk_result extreme_risk(
         const auto params = gev_fit(returns, block_size, tail, column);
         const double var = gev_var_from_params(params, alpha, tail);
         const double cvar = gev_cvar_from_params(params, alpha, tail);
-        extreme_risk_result result{var, cvar, params.xi, nan, 0U, alpha};
-        result.location = params.mu;
-        result.scale = params.sigma;
+        extreme_risk_result result{
+            var, cvar, params.xi, nan, 0U, alpha,
+            params.mu, params.sigma, std::nullopt};
         result.n_blocks = params.n_blocks;
         return result;
     }
@@ -915,7 +915,8 @@ extreme_risk_result extreme_risk(
         gpd_fit_from_values(values, pot_threshold, gpd_estimation_method::mle, tail);
     const double var = gpd_var_from_params(params, values.size(), alpha, tail);
     const double cvar = gpd_cvar_from_var(params, var, tail);
-    return {var, cvar, params.xi, params.threshold, params.n_exceed, alpha};
+    return {var, cvar, params.xi, params.threshold, params.n_exceed, alpha,
+            std::nullopt, std::nullopt, std::nullopt};
 }
 
 }  // namespace fincore

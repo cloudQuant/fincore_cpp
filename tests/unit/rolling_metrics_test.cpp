@@ -406,7 +406,7 @@ TEST(RollingMetrics, PairedEndpointsSupportCustomArgumentsAndBetaCompatibility) 
     const auto ignored_period = static_cast<fincore::frequency>(999);
     expect_paired_endpoint_delegation(
         returns, benchmark, 3U, "strategy", "market",
-        [ignored_period](const fincore::dataframe& left,
+        [](const fincore::dataframe& left,
                          const fincore::dataframe& right) {
             return fincore::roll_beta(
                 left, right, 3U, .001, ignored_period,
@@ -607,7 +607,7 @@ TEST(RollingMetrics,
         fincore::make_series({2, 3, 4}, "benchmark", {-.01, .02, .01});
     const auto unknown_frequency = static_cast<fincore::frequency>(999);
     const auto expect_validation_before_empty =
-        [unknown_frequency](const fincore::dataframe& returns,
+        [](const fincore::dataframe& returns,
                             const fincore::dataframe& benchmark) {
             EXPECT_THROW(fincore::roll_alpha(returns, benchmark, 3U, 0.0,
                                              unknown_frequency),

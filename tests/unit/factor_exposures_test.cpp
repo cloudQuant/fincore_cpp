@@ -132,9 +132,11 @@ fincore::dataframe materialize_returns_slice(const fincore::dataframe& source,
                                              const std::size_t count) {
     const auto& index = source.get_index();
     const auto& values = source.get_column<double>("returns");
+    const auto off = static_cast<std::ptrdiff_t>(start);
+    const auto end_off = static_cast<std::ptrdiff_t>(start + count);
     return make_returns(
-        std::vector<timestamp>{index.begin() + start, index.begin() + start + count},
-        std::vector<double>{values.begin() + start, values.begin() + start + count});
+        std::vector<timestamp>{index.begin() + off, index.begin() + end_off},
+        std::vector<double>{values.begin() + off, values.begin() + end_off});
 }
 
 fincore::dataframe materialize_factor_slice(
@@ -143,14 +145,16 @@ fincore::dataframe materialize_factor_slice(
     const std::size_t start,
     const std::size_t count) {
     const auto& index = source.get_index();
+    const auto off = static_cast<std::ptrdiff_t>(start);
+    const auto end_off = static_cast<std::ptrdiff_t>(start + count);
     fincore::dataframe result;
     result.load_index(
-        std::vector<timestamp>{index.begin() + start, index.begin() + start + count});
+        std::vector<timestamp>{index.begin() + off, index.begin() + end_off});
     for (const std::string_view name : names) {
         const auto& values = source.get_column<double>(name.data());
         result.load_column<double>(
             std::string{name}.c_str(),
-            std::vector<double>{values.begin() + start, values.begin() + start + count},
+            std::vector<double>{values.begin() + off, values.begin() + end_off},
             hmdf::nan_policy::dont_pad_with_nans);
     }
     return result;

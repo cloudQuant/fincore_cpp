@@ -165,7 +165,9 @@ private:
       } else {
         invalid_json("invalid Unicode escape");
       }
-      result = static_cast<std::uint16_t>((result << 4U) | digit);
+      result = static_cast<std::uint16_t>(
+          (static_cast<unsigned int>(result) << 4U) |
+          static_cast<unsigned int>(digit));
     }
     return result;
   }

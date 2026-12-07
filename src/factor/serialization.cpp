@@ -139,7 +139,7 @@ factor_value quantile_statistics_value(
     return factor_value{std::move(rows)};
 }
 
-factor_value turnover_value(const std::vector<factor_turnover_series>& series) {
+[[maybe_unused]] factor_value turnover_value(const std::vector<factor_turnover_series>& series) {
     factor_value::array_type rows;
     rows.reserve(series.size());
     for (const factor_turnover_series& item : series) {

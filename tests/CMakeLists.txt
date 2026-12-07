@@ -6,6 +6,7 @@ FetchContent_Declare(
     GIT_TAG v1.15.2
     GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(googletest)
+set_target_properties(gtest gtest_main PROPERTIES SYSTEM TRUE)
 fincore_enable_sanitizers(gtest)
 fincore_enable_sanitizers(gtest_main)
 
@@ -148,6 +149,7 @@ add_executable(fincore_tests
 target_link_libraries(fincore_tests PRIVATE
     fincore::fincore
     GTest::gtest_main)
+fincore_enable_warnings(fincore_tests)
 fincore_enable_sanitizers(fincore_tests)
 
 include(GoogleTest)
@@ -159,4 +161,14 @@ if (TARGET fincore_implot)
         COMMAND "${CMAKE_COMMAND}"
             "-DBINARY_DIR=${CMAKE_BINARY_DIR}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/compile/implot_adapter_compile_test.cmake")
+endif()
+
+if (FINCORE_ENABLE_ORACLE_CTEST)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    set_target_properties(fincore_research_detailed_oracle PROPERTIES EXCLUDE_FROM_ALL FALSE)
+    add_test(
+        NAME ResearchDetailedOracle
+        COMMAND "${Python3_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tools/check_research_detailed_oracle.py"
+            --probe "$<TARGET_FILE:fincore_research_detailed_oracle>")
 endif()

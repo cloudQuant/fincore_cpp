@@ -61,7 +61,8 @@ using timestamp_prefix = std::array<char, local_timestamp_prefix_length>;
 struct timestamp_prefix_hash {
     std::size_t operator()(const timestamp_prefix& prefix) const noexcept {
         std::size_t hash = 2166136261U;
-        for (const unsigned char character : prefix) {
+        for (const char raw_ch : prefix) {
+            const auto character = static_cast<unsigned char>(raw_ch);
             hash ^= character;
             hash *= 16777619U;
         }
@@ -135,7 +136,7 @@ timestamp parse_local_timestamp(const std::string_view text) {
     const int minute = digit(text[14]) * 10 + digit(text[15]);
     const int second = digit(text[17]) * 10 + digit(text[18]);
     return fincore::utc_timestamp(
-               static_cast<unsigned>(year), static_cast<unsigned>(month),
+               year, static_cast<unsigned>(month),
                static_cast<unsigned>(day), static_cast<unsigned>(hour),
                static_cast<unsigned>(minute), static_cast<unsigned>(second)) -
            shanghai_offset_ns;
@@ -664,7 +665,8 @@ std::string json_string(const std::string_view value) {
     std::string output;
     output.reserve(value.size() + 2U);
     output.push_back('"');
-    for (const unsigned char character : value) {
+    for (const char raw_ch : value) {
+        const auto character = static_cast<unsigned char>(raw_ch);
         switch (character) {
             case '"': output += "\\\""; break;
             case '\\': output += "\\\\"; break;

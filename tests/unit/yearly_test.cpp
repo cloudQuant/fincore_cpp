@@ -223,8 +223,10 @@ TEST(Yearly, AlignsPairedInputsBeforeCreatingYearBuckets) {
         information_by_year.get_column<double>("information_ratio");
     constexpr std::size_t group_boundaries[]{0, 3, 6, 9};
     for (std::size_t year_position = 0; year_position < 3; ++year_position) {
-        const std::size_t begin = group_boundaries[year_position];
-        const std::size_t end = group_boundaries[year_position + 1];
+        const auto begin =
+            static_cast<std::ptrdiff_t>(group_boundaries[year_position]);
+        const auto end =
+            static_cast<std::ptrdiff_t>(group_boundaries[year_position + 1]);
         std::vector<fincore::timestamp> group_index{
             expected_common_index.begin() + begin,
             expected_common_index.begin() + end};

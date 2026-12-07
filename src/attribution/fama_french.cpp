@@ -382,19 +382,21 @@ const std::map<std::string, double>& FamaFrenchModel::betas() const noexcept {
 std::optional<double> FamaFrenchModel::alpha() const noexcept { return alpha_; }
 
 std::string FamaFrenchModel::resolve_returns_column(
-    const dataframe& returns, const std::string_view returns_column) const {
-    if (!returns_column.empty()) {
-        return std::string{returns_column};
+    const dataframe& returns,
+    const std::string_view returns_column_name) const {
+    if (!returns_column_name.empty()) {
+        return std::string{returns_column_name};
     }
     // Source semantics: a multi-column DataFrame uses its first column as the
     // dependent variable for a single-asset regression.
     return first_double_column(returns, "Fama-French returns");
 }
 
-fama_french_fit_result FamaFrenchModel::fit(const dataframe& returns,
-                                            const dataframe& factor_data,
-                                            const std::string_view returns_column) {
-    const std::string column = resolve_returns_column(returns, returns_column);
+fama_french_fit_result FamaFrenchModel::fit(
+    const dataframe& returns, const dataframe& factor_data,
+    const std::string_view returns_column_name) {
+    const std::string column =
+        resolve_returns_column(returns, returns_column_name);
     std::optional<dataframe> adjusted_returns;
     const dataframe* regression_returns = &returns;
     if (risk_free_rate_ != 0.0) {
@@ -448,13 +450,13 @@ dataframe FamaFrenchModel::predict(const dataframe& factor_data) const {
 dataframe FamaFrenchModel::get_factor_exposures(
     const dataframe& returns, const dataframe& factor_data,
     const std::optional<std::size_t> rolling_window,
-    const std::string_view returns_column) const {
+    const std::string_view returns_column_name) const {
     const auto& index = returns.get_index();
     if (index != factor_data.get_index()) {
         throw fincore_error{validation_error(
             "returns and factor_data must share the same index", "returns")};
     }
-    const std::string column = resolve_returns_column(returns, returns_column);
+    const std::string column = resolve_returns_column(returns, returns_column_name);
     const std::size_t N = index.size();
     const std::size_t K = factors_.size();
     const std::size_t P = K + 1U;
@@ -697,7 +699,6 @@ dataframe FamaFrenchModel::get_factor_exposures(
                         : ((start / B == position / B)
                                ? prefix[position]
                                : merge_qr(suffix[start], prefix[position]));
-                const std::size_t W = end - start;
                 const double guard_tol = 1e-3;
                 bool fast_ok = std::isfinite(st.max_scale);
                 for (std::size_t i = 0U; i < P && fast_ok; ++i) {
@@ -786,8 +787,8 @@ dataframe FamaFrenchModel::get_factor_exposures(
 
 std::map<std::string, double> FamaFrenchModel::attribution_decomposition(
     const dataframe& returns, const dataframe& factor_data,
-    const std::string_view returns_column) {
-    const std::string column = resolve_returns_column(returns, returns_column);
+    const std::string_view returns_column_name) {
+    const std::string column = resolve_returns_column(returns, returns_column_name);
     const auto regression = fit(returns, factor_data, column);
     const double total_return = column_mean(returns, column) - risk_free_rate_;
 

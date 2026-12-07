@@ -20,11 +20,11 @@ namespace {
 
 constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 
-constexpr std::string_view bokeh_positive = "#00C853";
+[[maybe_unused]] constexpr std::string_view bokeh_positive = "#00C853";
 constexpr std::string_view bokeh_negative = "#D50000";
 constexpr std::string_view bokeh_neutral = "#212121";
 constexpr std::string_view bokeh_highlight = "#2962FF";
-constexpr std::string_view bokeh_warning = "#FF6D00";
+[[maybe_unused]] constexpr std::string_view bokeh_warning = "#FF6D00";
 
 std::string svg_number(const double value) {
     if (!std::isfinite(value)) {

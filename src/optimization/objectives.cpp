@@ -227,7 +227,7 @@ portfolio_optimization_result optimize_portfolio(
                 : detail::minimize_projected(
                       problem, equality,
                       make_objective(problem,
-                                     {portfolio_objective::min_variance}),
+                                     portfolio_optimization_config{portfolio_objective::min_variance, 0.0, std::nullopt, std::nullopt, false, 1.0, std::nullopt, {}, {}}),
                       start);
         const double minimum_volatility =
             detail::portfolio_volatility(problem, minimum);
@@ -240,7 +240,7 @@ portfolio_optimization_result optimize_portfolio(
                 : detail::minimize_projected(
                       problem, maximization,
                       make_objective(problem,
-                                     {portfolio_objective::target_risk}),
+                                     portfolio_optimization_config{portfolio_objective::target_risk, 0.0, std::nullopt, std::nullopt, false, 1.0, std::nullopt, {}, {}}),
                       start);
         const double maximum_volatility =
             detail::portfolio_volatility(problem, maximum);

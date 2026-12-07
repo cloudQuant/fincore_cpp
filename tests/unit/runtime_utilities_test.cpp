@@ -174,7 +174,6 @@ make_frame(std::vector<fincore::timestamp> index,
 }
 
 std::vector<fincore::dataframe> fixture_frames(const std::string &test_case) {
-  using frame = fincore::dataframe;
   if (test_case == "strict_same_order") {
     return {
         make_frame({30, 10, 20},

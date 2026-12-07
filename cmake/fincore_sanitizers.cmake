@@ -28,7 +28,9 @@ function(fincore_enable_sanitizers target)
             # CMake invokes link.exe directly; /fsanitize is a cl.exe option.
             target_link_options(${target} ${link_scope} /INFERASANLIBS /DEBUG)
         else()
-            target_compile_options(${target} ${compile_scope} -fsanitize=address)
+            target_compile_options(${target} ${compile_scope}
+                -fsanitize=address
+                -fno-omit-frame-pointer)
             target_link_options(${target} ${link_scope} -fsanitize=address)
         endif()
     endif()
@@ -39,7 +41,12 @@ function(fincore_enable_sanitizers target)
                 "FINCORE_ENABLE_UBSAN is not supported by MSVC; use a "
                 "Clang or GCC toolchain for undefined-behaviour checks")
         endif()
-        target_compile_options(${target} ${compile_scope} -fsanitize=undefined)
-        target_link_options(${target} ${link_scope} -fsanitize=undefined)
+        target_compile_options(${target} ${compile_scope}
+            -fsanitize=undefined
+            -fno-sanitize-recover=undefined
+            -fno-omit-frame-pointer)
+        target_link_options(${target} ${link_scope}
+            -fsanitize=undefined
+            -fno-sanitize-recover=undefined)
     endif()
 endfunction()

@@ -64,9 +64,9 @@ struct operation_spec {
     std::function<runtime_value(const runtime_inputs&)> callable;
     bool deterministic = true;
     std::string rng_policy = "none";
-    std::optional<std::string> semantic_mode;
-    std::optional<std::string> mode_approval;
-    std::map<std::string, std::string> provenance;
+    std::optional<std::string> semantic_mode = std::nullopt;
+    std::optional<std::string> mode_approval = std::nullopt;
+    std::map<std::string, std::string> provenance = {};
 
     // Stable native implementation identity, derived from the declared kernel
     // symbol when present (the native analogue of Python module:qualname).
@@ -196,7 +196,7 @@ struct artifact_bundle {
     // the media type, byte length, SHA-256 of the actual artifact bytes, and
     // provenance for each artifact; omitted descriptors use the legacy
     // octet-stream/empty-provenance defaults.
-    std::map<std::string, artifact_descriptor> descriptors;
+    std::map<std::string, artifact_descriptor> descriptors = {};
     // Native lifecycle seal. Artifacts are owning byte strings, so close has
     // no external resources to release; it prevents further registration.
     bool is_closed = false;

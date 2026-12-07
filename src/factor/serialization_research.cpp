@@ -341,7 +341,7 @@ void validate_positive(const int value, const std::string& field) {
     }
 }
 
-std::string required_string(const std::optional<std::string>& value,
+[[maybe_unused]] std::string required_string(const std::optional<std::string>& value,
                             const std::string& field) {
     if (!value.has_value()) {
         throw research_config_error(field + " must be a string",
