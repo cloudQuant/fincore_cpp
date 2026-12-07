@@ -407,3 +407,28 @@ TEST(VizDocumentsSecurity, EscapesHtmlCommentAndScriptOpenersInsideJsonPayloads)
     EXPECT_NE(plotly_html.find("\\u003c!-- \\u003cscript\\u003e"),
               std::string::npos);
 }
+
+TEST(VizDocumentsSecurity, EscapesHeatmapBoundaryColorStopsInSvgAndHtml) {
+    fincore::plotly_document doc;
+    doc.title = "Heatmap";
+    fincore::plotly_trace trace;
+    trace.type = fincore::plotly_trace::kind::heatmap;
+    trace.heatmap_x = {"Col0", "Col1"};
+    trace.heatmap_y = {"Row0"};
+    trace.heatmap_columns = 2U;
+    trace.heatmap_z = {-1.0, 1.0};
+    trace.color_stops = {
+        {0.0, "#112233\"><script>alert(1)</script><rect data-x=\""},
+        {1.0, "#445566\" onload=\"evil()"}};
+    doc.traces.push_back(std::move(trace));
+
+    const std::string svg = doc.to_svg();
+    EXPECT_EQ(svg.find("<script>"), std::string::npos);
+    EXPECT_EQ(svg.find(" onload=\"evil()"), std::string::npos);
+    EXPECT_NE(svg.find("&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"),
+              std::string::npos);
+
+    const std::string html = doc.to_html();
+    EXPECT_EQ(html.find("<script>alert(1)</script>"), std::string::npos);
+    EXPECT_EQ(html.find(" onload=\"evil()"), std::string::npos);
+}

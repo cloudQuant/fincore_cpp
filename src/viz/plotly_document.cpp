@@ -702,7 +702,7 @@ std::string plotly_document::to_svg() const {
                        svg_number(top + static_cast<double>(row) * cell_height) +
                        "\" width=\"" + svg_number(cell_width) +
                        "\" height=\"" + svg_number(cell_height) +
-                       "\" fill=\"" + color + "\"/>";
+                       "\" fill=\"" + escape_xml(color) + "\"/>";
             }
         }
     }
