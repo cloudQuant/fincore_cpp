@@ -283,7 +283,7 @@ runtime_value compute_exposures_impl(const runtime_inputs& inputs,
     const auto symbol_column =
         optional_string(inputs, "symbol_column_name",
                         std::string{attribution_symbol_column});
-    const auto cash_column =
+    const auto cash_column_name =
         optional_string(inputs, "cash_column_name",
                         std::string{fincore::cash_column});
     const auto factor_views = views(loadings.factors);
@@ -291,12 +291,12 @@ runtime_value compute_exposures_impl(const runtime_inputs& inputs,
     if (normalize) {
         normalized = normalize_attribution_positions(
             normalized, optional_bool(inputs, "pos_in_dollars", true),
-            cash_column);
+            cash_column_name);
     }
     return runtime_value(compute_exposures(normalized,
                                            require_frame(inputs,
                                                          "factor_loadings"),
-                                           factor_views, cash_column,
+                                           factor_views, cash_column_name,
                                            symbol_column));
 }
 
@@ -325,19 +325,19 @@ runtime_value create_perf_attrib_stats_op(const runtime_inputs& inputs) {
 
 runtime_value cumulative_returns_less_costs_op(
     const runtime_inputs& inputs) {
-    const auto returns_column =
+    const auto returns_column_name =
         optional_string(inputs, "returns_column_name",
                         std::string{fincore::returns_column});
     const auto* costs = optional_frame(inputs, "costs");
     if (costs == nullptr) {
         return runtime_value(cumulative_returns_less_costs(
-            require_frame(inputs, "returns"), returns_column));
+            require_frame(inputs, "returns"), returns_column_name));
     }
     const auto costs_column =
         optional_string(inputs, "costs_column_name",
                         std::string{fincore::returns_column});
     return runtime_value(cumulative_returns_less_costs(
-        require_frame(inputs, "returns"), *costs, returns_column,
+        require_frame(inputs, "returns"), *costs, returns_column_name,
         costs_column));
 }
 
