@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -116,6 +117,45 @@ TEST(FactorTimedelta, FormatsAndParsesPinnedDurationStrings) {
     EXPECT_THROW(fincore::parse_timedelta_nanoseconds("1X"),
                  fincore::factor_data_error);
     EXPECT_THROW(fincore::parse_timedelta_nanoseconds("D"),
+                 fincore::factor_data_error);
+}
+
+TEST(FactorTimedelta, RejectsOverflowEmptyCalendarsAndExcessiveSpansCleanly) {
+    EXPECT_THROW(static_cast<void>(fincore::parse_timedelta_nanoseconds("200000D")),
+                 fincore::factor_data_error);
+    EXPECT_THROW(static_cast<void>(fincore::parse_timedelta_nanoseconds("-200000D")),
+                 fincore::factor_data_error);
+    EXPECT_THROW(static_cast<void>(fincore::parse_timedelta_nanoseconds(
+                     "100000D100000D")),
+                 fincore::factor_data_error);
+
+    fincore::trading_calendar empty_calendar;
+    for (bool& w : empty_calendar.weekdays) {
+        w = false;
+    }
+    EXPECT_THROW(static_cast<void>(fincore::add_custom_calendar_timedelta(
+                     at(2022, 1, 1), day, empty_calendar)),
+                 fincore::factor_data_error);
+    EXPECT_THROW(static_cast<void>(fincore::add_custom_calendar_timedelta(
+                     at(2022, 1, 1), -day, empty_calendar)),
+                 fincore::factor_data_error);
+
+    const auto all_days = fincore::all_days_calendar();
+    EXPECT_THROW(static_cast<void>(fincore::add_custom_calendar_timedelta(
+                     std::numeric_limits<fincore::timestamp>::max() - 100LL,
+                     day, all_days)),
+                 fincore::factor_data_error);
+    EXPECT_THROW(static_cast<void>(fincore::add_custom_calendar_timedelta(
+                     std::numeric_limits<fincore::timestamp>::min() + 100LL,
+                     -day, all_days)),
+                 fincore::factor_data_error);
+
+    const auto min_td = std::numeric_limits<std::int64_t>::min();
+    const std::string rendered_min = fincore::timedelta_to_string(min_td);
+    EXPECT_FALSE(rendered_min.empty());
+
+    EXPECT_THROW(static_cast<void>(fincore::infer_trading_calendar(
+                     {-100'000LL * day}, {100'000LL * day})),
                  fincore::factor_data_error);
 }
 

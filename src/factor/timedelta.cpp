@@ -21,16 +21,58 @@ constexpr std::int64_t nanoseconds_per_second = 1'000'000'000LL;
 constexpr std::int64_t nanoseconds_per_millisecond = 1'000'000LL;
 constexpr std::int64_t nanoseconds_per_microsecond = 1'000LL;
 
-std::int64_t floor_div(const std::int64_t value, const std::int64_t divisor) {
-    std::int64_t quotient = value / divisor;
-    if ((value % divisor != 0) && ((value < 0) != (divisor < 0))) {
-        --quotient;
+constexpr std::int64_t max_calendar_span_days = 150'000LL;
+constexpr std::int64_t max_holiday_skip_days = 36'600LL;
+
+std::int64_t checked_add_i64(const std::int64_t a, const std::int64_t b,
+                             const char* message) {
+    if ((b > 0 && a > std::numeric_limits<std::int64_t>::max() - b) ||
+        (b < 0 && a < std::numeric_limits<std::int64_t>::min() - b)) {
+        throw factor_data_error{message};
     }
-    return quotient;
+    return a + b;
+}
+
+std::int64_t checked_mul_i64(const std::int64_t a, const std::int64_t b,
+                             const char* message) {
+    if (a == 0 || b == 0) {
+        return 0;
+    }
+    if (a > 0) {
+        if (b > 0) {
+            if (a > std::numeric_limits<std::int64_t>::max() / b) {
+                throw factor_data_error{message};
+            }
+        } else if (b < std::numeric_limits<std::int64_t>::min() / a) {
+            throw factor_data_error{message};
+        }
+    } else {
+        if (b > 0) {
+            if (a < std::numeric_limits<std::int64_t>::min() / b) {
+                throw factor_data_error{message};
+            }
+        } else if (a == std::numeric_limits<std::int64_t>::min() ||
+                   b == std::numeric_limits<std::int64_t>::min() ||
+                   (-a) > std::numeric_limits<std::int64_t>::max() / (-b)) {
+            throw factor_data_error{message};
+        }
+    }
+    return a * b;
+}
+
+std::pair<std::int64_t, std::int64_t> split_day_and_nanos(
+    const std::int64_t value) noexcept {
+    std::int64_t days = value / nanoseconds_per_day;
+    std::int64_t rem = value % nanoseconds_per_day;
+    if (rem < 0) {
+        rem += nanoseconds_per_day;
+        --days;
+    }
+    return {days, rem};
 }
 
 std::int64_t day_number(const timestamp value) {
-    return floor_div(value, nanoseconds_per_day);
+    return split_day_and_nanos(value).first;
 }
 
 bool in_holidays(const std::vector<std::int64_t>& holidays,
@@ -38,32 +80,58 @@ bool in_holidays(const std::vector<std::int64_t>& holidays,
     return std::binary_search(holidays.begin(), holidays.end(), day);
 }
 
+void require_active_weekday(const trading_calendar& calendar) {
+    for (const bool active : calendar.weekdays) {
+        if (active) {
+            return;
+        }
+    }
+    throw factor_data_error{"trading calendar has no active trading weekdays"};
+}
+
 std::int64_t next_trading_day(const trading_calendar& calendar,
                               std::int64_t day) {
-    while (!calendar.is_trading_day(day)) {
+    require_active_weekday(calendar);
+    for (std::int64_t skipped = 0; skipped <= max_holiday_skip_days; ++skipped) {
+        if (calendar.is_trading_day(day)) {
+            return day;
+        }
+        if (day == std::numeric_limits<std::int64_t>::max()) {
+            break;
+        }
         ++day;
     }
-    return day;
+    throw factor_data_error{"no trading day found within search bound"};
 }
 
 std::int64_t previous_trading_day(const trading_calendar& calendar,
                                   std::int64_t day) {
-    while (!calendar.is_trading_day(day)) {
+    require_active_weekday(calendar);
+    for (std::int64_t skipped = 0; skipped <= max_holiday_skip_days; ++skipped) {
+        if (calendar.is_trading_day(day)) {
+            return day;
+        }
+        if (day == std::numeric_limits<std::int64_t>::min()) {
+            break;
+        }
         --day;
     }
-    return day;
+    throw factor_data_error{"no trading day found within search bound"};
 }
 
 std::int64_t roll_day(const trading_calendar& calendar, const timestamp value,
                       const std::int64_t whole_days) {
     const std::int64_t day = day_number(value);
     if (calendar.is_trading_day(day)) {
-        return day + whole_days;
+        return checked_add_i64(day, whole_days, "calendar timedelta overflow");
     }
     if (whole_days >= 0) {
-        return next_trading_day(calendar, day) + (whole_days == 0 ? 0 : whole_days - 1);
+        return checked_add_i64(next_trading_day(calendar, day),
+                               whole_days == 0 ? 0 : whole_days - 1,
+                               "calendar timedelta overflow");
     }
-    return previous_trading_day(calendar, day) + (whole_days + 1);
+    return checked_add_i64(previous_trading_day(calendar, day), whole_days + 1,
+                           "calendar timedelta overflow");
 }
 
 std::int64_t parse_signed_number(const std::string& text,
@@ -193,6 +261,10 @@ trading_calendar infer_trading_calendar(
 
     const std::int64_t first_day = day_number(union_dates.front());
     const std::int64_t last_day = day_number(union_dates.back());
+    if (last_day < first_day || last_day - first_day > max_calendar_span_days) {
+        throw factor_data_error{
+            "calendar date span exceeds maximum supported range"};
+    }
 
     trading_calendar calendar;
     for (bool& weekday : calendar.weekdays) {
@@ -205,15 +277,15 @@ trading_calendar infer_trading_calendar(
         used_by_weekday[static_cast<std::size_t>(weekday)].insert(day);
         calendar.weekdays[static_cast<std::size_t>(weekday)] = true;
     }
+    const std::int64_t first_weekday = ((first_day % 7) + 7 + 3) % 7;
     for (std::size_t weekday = 0U; weekday < 7U; ++weekday) {
         if (!calendar.weekdays[weekday]) {
             continue;
         }
-        for (std::int64_t day = first_day; day <= last_day; ++day) {
-            const std::int64_t current = ((day % 7) + 7 + 3) % 7;
-            if (current != static_cast<std::int64_t>(weekday)) {
-                continue;
-            }
+        const std::int64_t offset =
+            (static_cast<std::int64_t>(weekday) - first_weekday + 7) % 7;
+        for (std::int64_t day = first_day + offset; day <= last_day;
+             day += 7) {
             if (!used_by_weekday[weekday].contains(day)) {
                 calendar.holidays.push_back(day);
             }
@@ -227,16 +299,22 @@ trading_calendar infer_trading_calendar(
 timestamp add_custom_calendar_timedelta(const timestamp input,
                                         const std::int64_t delta,
                                         const trading_calendar& calendar) {
-    const std::int64_t whole_days = floor_div(delta, nanoseconds_per_day);
-    const std::int64_t remainder = delta - whole_days * nanoseconds_per_day;
+    const auto [whole_days, remainder] = split_day_and_nanos(delta);
     const std::int64_t rolled = roll_day(calendar, input, whole_days);
-    const std::int64_t time_of_day = input - day_number(input) * nanoseconds_per_day;
-    const std::int64_t result = rolled * nanoseconds_per_day + time_of_day + remainder;
-    if (result < std::numeric_limits<std::int64_t>::min() ||
-        result > std::numeric_limits<std::int64_t>::max()) {
-        throw factor_data_error{"calendar timedelta overflow"};
+    const std::int64_t time_of_day = split_day_and_nanos(input).second;
+    const std::int64_t subday_sum = time_of_day + remainder;
+    const std::int64_t final_days = checked_add_i64(
+        rolled, subday_sum / nanoseconds_per_day, "calendar timedelta overflow");
+    const std::int64_t final_subday = subday_sum % nanoseconds_per_day;
+    if (final_days == -106'752LL) {
+        return checked_add_i64(-106'751LL * nanoseconds_per_day,
+                               final_subday - nanoseconds_per_day,
+                               "calendar timedelta overflow");
     }
-    return result;
+    const std::int64_t base_ns = checked_mul_i64(
+        final_days, nanoseconds_per_day, "calendar timedelta overflow");
+    return checked_add_i64(base_ns, final_subday,
+                           "calendar timedelta overflow");
 }
 
 std::vector<timestamp> add_custom_calendar_timedelta(
@@ -256,14 +334,24 @@ std::int64_t diff_custom_calendar_timedeltas(
     const std::int64_t start_day = day_number(start);
     const std::int64_t end_day = day_number(end);
     const std::int64_t actual_days = calendar.busday_count(start_day, end_day);
-    const std::int64_t wall = end - start;
-    const std::int64_t component_days = floor_div(wall, nanoseconds_per_day);
-    return wall - (component_days - actual_days) * nanoseconds_per_day;
+    const std::int64_t wall = checked_add_i64(
+        end, checked_mul_i64(start, -1LL, "calendar timedelta overflow"),
+        "calendar timedelta overflow");
+    const std::int64_t component_days = split_day_and_nanos(wall).first;
+    const std::int64_t skipped_days = checked_add_i64(
+        component_days,
+        checked_mul_i64(actual_days, -1LL, "calendar timedelta overflow"),
+        "calendar timedelta overflow");
+    const std::int64_t adjustment = checked_mul_i64(
+        skipped_days, nanoseconds_per_day, "calendar timedelta overflow");
+    return checked_add_i64(
+        wall, checked_mul_i64(adjustment, -1LL, "calendar timedelta overflow"),
+        "calendar timedelta overflow");
 }
 
 std::string timedelta_to_string(const std::int64_t delta) {
-    const std::int64_t days = floor_div(delta, nanoseconds_per_day);
-    std::int64_t remainder = delta - days * nanoseconds_per_day;
+    const auto [days, initial_remainder] = split_day_and_nanos(delta);
+    std::int64_t remainder = initial_remainder;
     const std::int64_t hours = remainder / nanoseconds_per_hour;
     remainder -= hours * nanoseconds_per_hour;
     const std::int64_t minutes = remainder / nanoseconds_per_minute;
@@ -298,7 +386,7 @@ std::vector<int> timedelta_strings_to_integers(
     result.reserve(sequence.size());
     for (const std::string& label : sequence) {
         const std::int64_t nanoseconds = parse_timedelta_nanoseconds(label);
-        const std::int64_t days = floor_div(nanoseconds, nanoseconds_per_day);
+        const std::int64_t days = split_day_and_nanos(nanoseconds).first;
         if (days < std::numeric_limits<int>::min() ||
             days > std::numeric_limits<int>::max()) {
             throw factor_data_error{"timedelta day component is out of range"};
@@ -321,14 +409,22 @@ std::int64_t parse_timedelta_nanoseconds(const std::string& label) {
     if (position == label.size()) {
         throw factor_data_error{"timedelta label must contain a component"};
     }
-    std::int64_t total = 0;
+    const std::uint64_t max_magnitude =
+        negative ? static_cast<std::uint64_t>(
+                       std::numeric_limits<std::int64_t>::max()) +
+                       1ULL
+                 : static_cast<std::uint64_t>(
+                       std::numeric_limits<std::int64_t>::max());
+    std::uint64_t total = 0U;
     while (position < label.size()) {
-        const std::int64_t value = parse_signed_number(label, position);
+        const auto value =
+            static_cast<std::uint64_t>(parse_signed_number(label, position));
         if (position >= label.size()) {
             throw factor_data_error{"timedelta component must name a unit"};
         }
         const char unit = label[position];
         ++position;
+        std::uint64_t multiplier = 0U;
         if ((unit == 'm' || unit == 'M' || unit == 'u' || unit == 'U' ||
              unit == 'n' || unit == 'N') &&
             position < label.size() &&
@@ -336,16 +432,29 @@ std::int64_t parse_timedelta_nanoseconds(const std::string& label) {
             const char prefix = static_cast<char>(
                 std::tolower(static_cast<unsigned char>(unit)));
             ++position;
-            const std::int64_t multiplier =
-                prefix == 'm' ? nanoseconds_per_millisecond
-                              : prefix == 'u' ? nanoseconds_per_microsecond
-                                              : 1LL;
-            total += value * multiplier;
-            continue;
+            multiplier = static_cast<std::uint64_t>(
+                prefix == 'm'   ? nanoseconds_per_millisecond
+                : prefix == 'u' ? nanoseconds_per_microsecond
+                                : 1LL);
+        } else {
+            multiplier = static_cast<std::uint64_t>(unit_multiplier(unit));
         }
-        total += value * unit_multiplier(unit);
+        if (multiplier != 0U && value > max_magnitude / multiplier) {
+            throw factor_data_error{"timedelta component is too large"};
+        }
+        const std::uint64_t term = value * multiplier;
+        if (term > max_magnitude - total) {
+            throw factor_data_error{"timedelta component is too large"};
+        }
+        total += term;
     }
-    return negative ? -total : total;
+    if (negative) {
+        if (total == max_magnitude) {
+            return std::numeric_limits<std::int64_t>::min();
+        }
+        return -static_cast<std::int64_t>(total);
+    }
+    return static_cast<std::int64_t>(total);
 }
 
 }  // namespace fincore
