@@ -1361,6 +1361,7 @@ int main(int argc, char** argv) {
 
         const auto factor_start = clock_type::now();
         auto factor = compute_alpha003(prices);
+        prices.volume = {};
         const auto factor_seconds = seconds_since(factor_start);
         const auto materialization_start = clock_type::now();
 
@@ -1371,31 +1372,39 @@ int main(int argc, char** argv) {
         }
         const auto research_end = prices.grid[
             prices.grid.size() - 1U - static_cast<std::size_t>(end_offset)];
-        std::unordered_set<std::string> window_assets;
-        for (std::size_t index = 0; index < factor.series.values.size();
-             ++index) {
-            if (factor.series.dates[index] >= prices.grid.front() &&
-                factor.series.dates[index] <= research_end) {
-                window_assets.insert(factor.series.assets[index]);
+        {
+            std::unordered_set<std::string_view> window_assets;
+            window_assets.reserve(prices.columns() * 2U + 4U);
+            for (std::size_t index = 0; index < factor.series.values.size();
+                 ++index) {
+                if (factor.series.dates[index] >= prices.grid.front() &&
+                    factor.series.dates[index] <= research_end) {
+                    window_assets.insert(factor.series.assets[index]);
+                }
             }
-        }
-        std::vector<std::size_t> window_columns;
-        for (const auto column : factor.target_columns) {
-            if (window_assets.contains(prices.assets[column])) {
-                window_columns.push_back(column);
+            std::vector<std::size_t> window_columns;
+            window_columns.reserve(factor.target_columns.size());
+            for (const auto column : factor.target_columns) {
+                if (window_assets.contains(prices.assets[column])) {
+                    window_columns.push_back(column);
+                }
             }
+            factor.target_columns = std::move(window_columns);
         }
-        factor.target_columns = std::move(window_columns);
         if (factor.target_columns.empty()) {
             throw std::runtime_error(
                 "no asset produced a finite alpha003 value in the research window");
         }
 
+        const std::size_t grid_row_count = prices.rows();
+        const std::size_t target_asset_count = factor.target_columns.size();
+        const std::size_t factor_cell_count = factor.series.values.size();
+
         fincore::dataframe price_frame;
         price_frame.load_index(std::vector<timestamp>(prices.grid));
         for (const auto column : factor.target_columns) {
-            std::vector<double> values(prices.rows());
-            for (std::size_t row = 0; row < prices.rows(); ++row) {
+            std::vector<double> values(grid_row_count);
+            for (std::size_t row = 0; row < grid_row_count; ++row) {
                 values[row] = prices.at(prices.open, row, column);
             }
             price_frame.load_column<double>(
@@ -1404,9 +1413,13 @@ int main(int argc, char** argv) {
         }
 
         fincore::research_spec spec;
+        spec.targets.reserve(target_asset_count);
         for (const auto column : factor.target_columns) {
             spec.targets.push_back(prices.assets[column]);
         }
+        prices.open = {};
+        prices.assets = {};
+        factor.target_columns = {};
         spec.start = prices.grid.front();
         spec.end = research_end;
         spec.periods = {1, 5, 20};
@@ -1453,11 +1466,10 @@ int main(int argc, char** argv) {
 
         const auto report_render_start = clock_type::now();
         const auto workload = workload_json(
-            spec, prices.rows(), factor.target_columns.size(),
-            factor.series.values.size());
+            spec, grid_row_count, target_asset_count, factor_cell_count);
         const auto embedded_run_info = run_info_json(
-            run_id, factor.target_columns.size(), prices.rows(), end_offset,
-            research_end, factor.series.values.size(), result, affinity_json,
+            run_id, target_asset_count, grid_row_count, end_offset,
+            research_end, factor_cell_count, result, affinity_json,
             thread_limits_json, before_render_timings);
         std::ostringstream payload;
         payload << "{\"schema_version\":\"alpha003-html-v1\","
@@ -1487,8 +1499,8 @@ int main(int argc, char** argv) {
             process_finished.peak_memory_status,
             elapsed_before_report_render_seconds);
         const auto final_run_info = run_info_json(
-            run_id, factor.target_columns.size(), prices.rows(), end_offset,
-            research_end, factor.series.values.size(), result, affinity_json,
+            run_id, target_asset_count, grid_row_count, end_offset,
+            research_end, factor_cell_count, result, affinity_json,
             thread_limits_json, final_timings);
         std::printf("%s\n", final_run_info.c_str());
         return 0;

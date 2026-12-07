@@ -197,6 +197,12 @@ target_link_libraries(fincore_factor_benchmark PRIVATE fincore)
 fincore_enable_warnings(fincore_factor_benchmark)
 fincore_enable_sanitizers(fincore_factor_benchmark)
 
+add_executable(fincore_e2e_benchmark EXCLUDE_FROM_ALL
+    benchmarks/e2e_v052_benchmark.cpp)
+target_link_libraries(fincore_e2e_benchmark PRIVATE fincore)
+fincore_enable_warnings(fincore_e2e_benchmark)
+fincore_enable_sanitizers(fincore_e2e_benchmark)
+
 add_executable(fincore_report_render EXCLUDE_FROM_ALL
     examples/render_factor_report.cpp)
 target_link_libraries(fincore_report_render PRIVATE fincore)

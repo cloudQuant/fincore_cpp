@@ -258,6 +258,11 @@ evaluate_factor_research_detailed_impl(
                  *asset_group_ptr[row_raw_aid[row]]});
         }
     }
+    ordered_source_rows = {};
+    row_raw_aid = {};
+    raw_asset_ids.clear();
+    lex_order = {};
+    raw_to_lex_aid = {};
     std::vector<unsigned char> has_any_label(panel.dates.size(), 0U);
     std::size_t label_rows = 0U;
     if (export_sink != nullptr) {

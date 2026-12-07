@@ -95,9 +95,10 @@ def symbol_files(data_dir: Path, limit: int) -> list[Path]:
 
 
 def utc_series(values: pd.Series) -> pd.DatetimeIndex:
-    return pd.DatetimeIndex(
+    idx = pd.DatetimeIndex(
         pd.to_datetime(values).dt.tz_localize(TIMEZONE).dt.tz_convert("UTC")
     )
+    return idx.as_unit("ns") if hasattr(idx, "as_unit") else idx
 
 
 def load_panel(data_dir: Path, limit: int) -> tuple[
