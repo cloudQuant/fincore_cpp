@@ -1218,29 +1218,41 @@ TEST(FactorAnalysis, QuantileViewsMatchStandaloneKernels) {
                        grouped_by_date.standard_errors);
 }
 
-TEST(FactorAnalysis, FingerprintMatchesThePreRefactorGolden) {
-    auto prepared = prepared_fixture();
+TEST(FactorAnalysis, FingerprintMatchesPreSplitV2Golden) {
+    // Exact binary fractions keep the v2 input bytes stable across libm and
+    // compiler choices. The golden was obtained from fingerprint_of before
+    // the f1c4f08 translation-unit split and independently reproduced with
+    // Python struct and hashlib.
+    fincore::prepared_factor_data prepared;
+    prepared.forward_labels = {"1D", "5D"};
+    constexpr fincore::timestamp start = 1'609'718'400'000'000'000LL;
+    constexpr fincore::timestamp day = 86'400'000'000'000LL;
+    const char* assets[] = {"A", "B", "C"};
+    for (int date = 0; date < 2; ++date) {
+        for (int asset = 0; asset < 3; ++asset) {
+            fincore::factor_row row;
+            row.date = start + date * day;
+            row.asset = assets[asset];
+            row.factor = static_cast<double>(asset - 1) * 0.5;
+            row.quantile = asset + 1;
+            row.forward_returns = {static_cast<double>(asset - 1) * 0.125,
+                                   static_cast<double>(asset + 1) * 0.0625};
+            prepared.rows.push_back(std::move(row));
+        }
+    }
+    prepared.loss_report.input_count = 6U;
+    prepared.loss_report.finite_factor_count = 6U;
+    prepared.loss_report.forward_returns_count = 6U;
+    prepared.loss_report.binning_count = 6U;
     fincore::factor_analysis_config config;
     config.periods = {"1D", "5D"};
     config.include_portfolio_inputs = false;
     const auto model = fincore::analyze_factor(prepared, config);
-    // The v2 payload contains libm-derived factor values. Keep one golden per
-    // audited platform; S->C digest equality is separately checked by the
-    // alignment benchmark on each platform.
-#if defined(__APPLE__)
-    EXPECT_EQ(model.result_fingerprint,
-              "9245d5acea4a79cb6442940614e39ef5ffb0d2346d0d5c833c2812afd8952c68");
-#elif defined(__linux__)
-#if defined(__x86_64__) || defined(_M_X64)
-    EXPECT_EQ(model.result_fingerprint,
-              "3ded2b858e92ca624f1aeaed14353b61aceac16ba51728cbf5085602e4f15f76");
-#else
-    EXPECT_EQ(model.result_fingerprint,
-              "1cbdec5c2a11faa9a20320ac8ecb479cf1d644d3aec2b904f2caaac1ddaac869");
-#endif
-#else
-    EXPECT_EQ(model.result_fingerprint.size(), 64U);
-#endif
+    constexpr auto golden =
+        "b2a122be52fc307d00d37a40746d80e49b4a0dab7d68735a6597eae7d3ba3f96";
+    EXPECT_EQ(model.result_fingerprint, golden);
+    EXPECT_EQ(fincore::detail::factor_fingerprint_for_benchmark(prepared, config),
+              golden);
 }
 
 

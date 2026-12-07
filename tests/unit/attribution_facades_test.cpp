@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -296,6 +297,11 @@ TEST(AttributionFacades, RollingAndExpandingFactorExposuresMatchWindowedFits) {
     const auto expanding =
         model.get_factor_exposures(ret_df, fac_df, std::nullopt);
 
+    // The 11-row window is ill-conditioned, so independently accumulated QR
+    // fits can differ in their least significant digits even for large betas.
+    const auto fit_tolerance = [](double observed, double expected) {
+        return 1e-12 + 1e-12 * std::max(std::abs(observed), std::abs(expected));
+    };
     for (const std::size_t pos : {10U, 39U, 40U, 85U, 149U}) {
         const std::size_t r_start = pos + 1U > 40U ? pos + 1U - 40U : 0U;
         std::vector<timestamp> sub_idx(
@@ -314,19 +320,24 @@ TEST(AttributionFacades, RollingAndExpandingFactorExposuresMatchWindowedFits) {
         const auto fit = ref.fit(
             make_frame(sub_idx, {"returns"}, {sub_ret}),
             make_frame(sub_idx, {"MKT", "SMB", "HML", "RMW", "CMA"}, sub_f));
-        EXPECT_NEAR(rolling.get_column<double>("alpha")[pos], fit.alpha, 1e-12);
+        const double alpha = rolling.get_column<double>("alpha")[pos];
+        EXPECT_NEAR(alpha, fit.alpha, fit_tolerance(alpha, fit.alpha))
+            << "rolling window ending at row " << pos << ", alpha";
         for (const auto& [fname, fbeta] : fit.betas) {
-            EXPECT_NEAR(rolling.get_column<double>(fname.c_str())[pos], fbeta,
-                        1e-12);
+            const double observed = rolling.get_column<double>(fname.c_str())[pos];
+            EXPECT_NEAR(observed, fbeta, fit_tolerance(observed, fbeta))
+                << "rolling window ending at row " << pos << ", factor " << fname;
         }
     }
     fincore::FamaFrenchModel full_ref{"5factor", 0.0002};
     const auto full_fit = full_ref.fit(ret_df, fac_df);
-    EXPECT_NEAR(expanding.get_column<double>("alpha")[n - 1U], full_fit.alpha,
-                1e-12);
+    const double alpha = expanding.get_column<double>("alpha")[n - 1U];
+    EXPECT_NEAR(alpha, full_fit.alpha, fit_tolerance(alpha, full_fit.alpha))
+        << "expanding window ending at row " << n - 1U << ", alpha";
     for (const auto& [fname, fbeta] : full_fit.betas) {
-        EXPECT_NEAR(expanding.get_column<double>(fname.c_str())[n - 1U], fbeta,
-                    1e-12);
+        const double observed = expanding.get_column<double>(fname.c_str())[n - 1U];
+        EXPECT_NEAR(observed, fbeta, fit_tolerance(observed, fbeta))
+            << "expanding window ending at row " << n - 1U << ", factor " << fname;
     }
 }
 
