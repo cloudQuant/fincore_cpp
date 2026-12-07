@@ -1,0 +1,254 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing Git tag (e.g. v0.5.2) to build and package"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package-unix:
+    name: package-${{ matrix.platform }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x86_64
+          - os: macos-latest
+            platform: macos-arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET_TAG: ${{ inputs.release_tag || github.ref_name }}
+      PLATFORM_ID: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Pre-Release Build & CTest Gate
+        run: |
+          cmake -S . -B build-verify \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DFINCORE_BUILD_TESTING=ON \
+            -DFINCORE_BUILD_IMPLOT=ON \
+            -DFINCORE_ENABLE_STRICT_WARNINGS=ON \
+            -DFINCORE_WARNINGS_AS_ERRORS=ON
+          cmake --build build-verify -j 4
+          ctest --test-dir build-verify --output-on-failure -j 4
+
+      - name: Stage & Verify Relocatable SDK Archive
+        run: |
+          VERSION="${TARGET_TAG#v}"
+          BUNDLE_NAME="fincore_cpp-${VERSION}-${PLATFORM_ID}"
+          STAGE_DIR="$RUNNER_TEMP/stage/${BUNDLE_NAME}"
+          RELOCATED_DIR="$RUNNER_TEMP/relocated/${BUNDLE_NAME}"
+          mkdir -p "$STAGE_DIR" "$RUNNER_TEMP/relocated" dist
+
+          cmake -S third_party/DataFrame -B build-df \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$STAGE_DIR" \
+            -DHMDF_TESTING=OFF \
+            -DHMDF_EXAMPLES=OFF \
+            -DHMDF_BENCHMARKS=OFF
+          cmake --build build-df -j 4
+          cmake --install build-df --prefix "$STAGE_DIR"
+
+          cmake -S . -B build-sdk \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$STAGE_DIR" \
+            -DCMAKE_INSTALL_PREFIX="$STAGE_DIR" \
+            -DFINCORE_DATAFRAME_SOURCE_DIR="" \
+            -DFINCORE_BUILD_TESTING=OFF \
+            -DFINCORE_BUILD_IMPLOT=ON \
+            -DFINCORE_ENABLE_STRICT_WARNINGS=ON \
+            -DFINCORE_WARNINGS_AS_ERRORS=ON
+          cmake --build build-sdk -j 4
+          cmake --install build-sdk --prefix "$STAGE_DIR" --component fincore
+          cmake --install build-sdk --prefix "$STAGE_DIR" --component implot
+          cp CHANGELOG.md README_zh.md "$STAGE_DIR/share/doc/fincore/"
+
+          mv "$STAGE_DIR" "$RELOCATED_DIR"
+          cmake -S tests/consumer/headless -B "$RUNNER_TEMP/consumer-headless" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$RELOCATED_DIR" \
+            -DEXPECTED_PACKAGE_PREFIX="$RELOCATED_DIR"
+          cmake --build "$RUNNER_TEMP/consumer-headless" -j 4
+          "$RUNNER_TEMP/consumer-headless/fincore_headless_consumer"
+
+          cmake -S tests/consumer/implot -B "$RUNNER_TEMP/consumer-implot" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$RELOCATED_DIR" \
+            -DEXPECTED_PACKAGE_PREFIX="$RELOCATED_DIR"
+          cmake --build "$RUNNER_TEMP/consumer-implot" -j 4
+          "$RUNNER_TEMP/consumer-implot/fincore_implot_consumer"
+
+          tar -C "$RUNNER_TEMP/relocated" -czf "dist/${BUNDLE_NAME}.tar.gz" "${BUNDLE_NAME}"
+
+      - name: Upload Unix SDK Artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sdk-${{ matrix.platform }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  package-windows:
+    name: package-windows-x86_64
+    timeout-minutes: 40
+    runs-on: windows-latest
+    env:
+      TARGET_TAG: ${{ inputs.release_tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Pre-Release Build & CTest Gate (MSVC)
+        run: |
+          cmake -S . -B build-verify `
+            -DFINCORE_BUILD_TESTING=ON `
+            -DFINCORE_BUILD_IMPLOT=ON `
+            -DFINCORE_ENABLE_STRICT_WARNINGS=ON `
+            -DFINCORE_WARNINGS_AS_ERRORS=ON `
+            -DFINCORE_DATAFRAME_SOURCE_DIR="${{ github.workspace }}/third_party/DataFrame"
+          cmake --build build-verify --config Release --parallel 4
+          ctest --test-dir build-verify -C Release --output-on-failure -j 4
+
+      - name: Stage & Verify Relocatable Windows SDK Archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = $env:TARGET_TAG -replace '^v', ''
+          $bundleName = "fincore_cpp-$version-windows-x86_64"
+          $stageDir = Join-Path $env:RUNNER_TEMP "stage\$bundleName"
+          $relocatedParent = Join-Path $env:RUNNER_TEMP "relocated"
+          $relocatedDir = Join-Path $relocatedParent $bundleName
+          New-Item -ItemType Directory -Force -Path $stageDir, $relocatedParent, "dist" | Out-Null
+
+          cmake -S third_party/DataFrame -B build-df `
+            -DCMAKE_INSTALL_PREFIX="$stageDir" `
+            -DHMDF_TESTING=OFF -DHMDF_EXAMPLES=OFF -DHMDF_BENCHMARKS=OFF
+          cmake --build build-df --config Release --parallel 4
+          cmake --install build-df --prefix "$stageDir" --config Release
+
+          cmake -S . -B build-sdk `
+            -DCMAKE_PREFIX_PATH="$stageDir" `
+            -DCMAKE_INSTALL_PREFIX="$stageDir" `
+            -DFINCORE_DATAFRAME_SOURCE_DIR="" `
+            -DFINCORE_BUILD_TESTING=OFF `
+            -DFINCORE_BUILD_IMPLOT=ON `
+            -DFINCORE_ENABLE_STRICT_WARNINGS=ON `
+            -DFINCORE_WARNINGS_AS_ERRORS=ON
+          cmake --build build-sdk --config Release --parallel 4
+          cmake --install build-sdk --prefix "$stageDir" --component fincore --config Release
+          cmake --install build-sdk --prefix "$stageDir" --component implot --config Release
+          Copy-Item CHANGELOG.md, README_zh.md -Destination (Join-Path $stageDir "share\doc\fincore")
+
+          Move-Item -Path $stageDir -Destination $relocatedDir
+          $consumerBuild = Join-Path $env:RUNNER_TEMP "consumer-headless"
+          cmake -S tests/consumer/headless -B "$consumerBuild" `
+            -DCMAKE_PREFIX_PATH="$relocatedDir" `
+            -DEXPECTED_PACKAGE_PREFIX="$relocatedDir"
+          cmake --build "$consumerBuild" --config Release --parallel 4
+          $exe = Get-ChildItem -Path $consumerBuild -Filter "fincore_headless_consumer.exe" -Recurse | Select-Object -First 1
+          if (-not $exe) { throw "fincore_headless_consumer.exe not found" }
+          & $exe.FullName
+          if ($LASTEXITCODE -ne 0) { throw "Headless consumer exited with $LASTEXITCODE" }
+
+          Compress-Archive -Path $relocatedDir -DestinationPath "dist\$bundleName.zip" -Force
+
+      - name: Upload Windows SDK Artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sdk-windows-x86_64
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: publish-github-release
+    needs: [package-unix, package-windows]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TARGET_TAG: ${{ inputs.release_tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Download Built SDK Artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: release-raw
+
+      - name: Assemble Source Bundle, SHA-256 Checksums & Release Notes
+        run: |
+          mkdir -p release-assets
+          find release-raw -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec cp {} release-assets/ \;
+
+          VERSION="${TARGET_TAG#v}"
+          SRC_DIR_NAME="fincore_cpp-${VERSION}-source-with-submodules"
+          mkdir -p "$RUNNER_TEMP/${SRC_DIR_NAME}"
+          tar --exclude=".git" --exclude="release-raw" --exclude="release-assets" \
+            -cf - . | tar -xf - -C "$RUNNER_TEMP/${SRC_DIR_NAME}"
+          tar -C "$RUNNER_TEMP" -czf "release-assets/${SRC_DIR_NAME}.tar.gz" "${SRC_DIR_NAME}"
+
+          (
+            cd release-assets
+            sha256sum fincore_cpp-* > SHA256SUMS.txt
+          )
+          cat release-assets/SHA256SUMS.txt
+
+          python3 - "$VERSION" <<'PY' > "$RUNNER_TEMP/release-notes.md"
+          from pathlib import Path
+          import re
+          import sys
+
+          version = sys.argv[1]
+          text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = re.compile(
+              rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+              re.MULTILINE | re.DOTALL,
+          )
+          match = pattern.search(text)
+          if match and match.group(1).strip():
+              print(match.group(1).strip())
+          else:
+              print(f"Release {version} of fincore_cpp. See CHANGELOG.md for details.")
+          PY
+
+      - name: Create or Update GitHub Release
+        run: |
+          VERSION="${TARGET_TAG#v}"
+          TITLE="fincore_cpp ${TARGET_TAG} (C++23 Native Engine · fincore v0.5.2 Parity)"
+          if gh release view "$TARGET_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TARGET_TAG" release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TARGET_TAG" release-assets/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$TITLE" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi

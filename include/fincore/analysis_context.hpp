@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -23,6 +24,12 @@ public:
                               std::optional<dataframe> benchmark = std::nullopt,
                               double annualization = daily_annualization);
 
+    analysis_context(const analysis_context& other);
+    analysis_context(analysis_context&& other) noexcept;
+    analysis_context& operator=(const analysis_context& other);
+    analysis_context& operator=(analysis_context&& other) noexcept;
+    ~analysis_context() = default;
+
     [[nodiscard]] std::map<std::string, double> summary() const;
     [[nodiscard]] std::size_t computation_count(std::string_view key) const;
 
@@ -32,6 +39,7 @@ private:
     dataframe returns_;
     std::optional<dataframe> benchmark_;
     double annualization_;
+    mutable std::mutex cache_mutex_;
     mutable std::unordered_map<std::string, double> scalar_cache_;
     mutable std::unordered_map<std::string, std::size_t> computation_counts_;
 };

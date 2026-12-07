@@ -43,6 +43,7 @@
 build/
 Build/
 build-*/
+build_*/
 
 # CMake generated files
 CMakeFiles/
@@ -51,10 +52,12 @@ cmake_install.cmake
 Makefile
 install_manifest.txt
 compile_commands.json
+cmake-i*-*.txt
 
 # Temporary files
 *.tmp
 *.log
+!docs/evidence/**/*.log
 *.bak
 *.swp
 
@@ -67,6 +70,20 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+__pycache__/
+*.pyc
+.pytest_cache/
 
 # Per-plan isolated worktrees created by the development workflow
 .worktrees/
+
+# macOS Finder metadata
+.DS_Store
+
+# Alpha003 benchmark data and generated results (94 MB source panel)
+benchmarks/alpha003_a_stocks/data/a_stocks/
+benchmarks/alpha003_a_stocks/results*/
+
+# MkDocs generated static site & CI virtual environments
+site/
+.ci-venv/

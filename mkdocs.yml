@@ -1,0 +1,72 @@
+site_name: fincore_cpp
+site_description: C++23 Quantitative Performance, Risk & Factor Analytics Engine
+site_url: https://cloudquant.github.io/fincore_cpp/
+repo_url: https://github.com/cloudQuant/fincore_cpp
+repo_name: cloudQuant/fincore_cpp
+
+theme:
+  name: material
+  language: zh
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: blue
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      accent: blue
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed:
+      alternate_style: true
+  - toc:
+      permalink: true
+  - tables
+
+docs_dir: mkdocs_docs
+
+nav:
+  - Home: index.md
+  - Getting Started:
+    - Installation & CMake Packaging: getting-started/installation.md
+    - Quick Start: getting-started/quickstart.md
+    - Migrating from Python fincore: getting-started/migration-from-python.md
+  - User Guide:
+    - Architecture & Data Contracts: guide/architecture-and-contracts.md
+    - Factor Research & PIT Pipeline: guide/factor-research.md
+    - Performance Benchmarks: guide/benchmarks.md
+  - API Reference:
+    - Overview & Header Map: api/index.md
+    - Metrics & Performance: api/metrics-and-performance.md
+    - Portfolio & Attribution: api/portfolio-and-attribution.md
+    - Risk & Optimization: api/risk-and-optimization.md
+    - Factor Analysis & PIT: api/factor-analysis.md
+    - Simulation, Data & Runtime: api/simulation-and-runtime.md
+    - Reports & Visualization: api/reports-and-visualization.md
+  - Development:
+    - Quality Gates & CI/CD: development/quality-and-ci.md
+    - Changelog & Release Notes: development/changelog.md
+  - Ecosystem: ecosystem.md

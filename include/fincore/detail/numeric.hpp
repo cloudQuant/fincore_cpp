@@ -1,5 +1,7 @@
 #pragma once
 
+#include <fincore/detail/quantiles.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -86,21 +88,13 @@ inline finite_pairs filter_finite_pairs(std::span<const double> first,
   return result;
 }
 
-inline double linear_percentile(std::span<const double> values, double cutoff) {
-  if (values.empty() || !std::isfinite(cutoff) || cutoff < 0.0 ||
-      cutoff > 1.0) {
-    return nan;
-  }
+inline double linear_percentile_inplace(std::vector<double> &values,
+                                        double cutoff) {
+  return linear_quantile_inplace(std::span<double>{values}, cutoff);
+}
 
-  std::vector<double> sorted_values{values.begin(), values.end()};
-  std::sort(sorted_values.begin(), sorted_values.end());
-  const double position =
-      cutoff * static_cast<double>(sorted_values.size() - 1);
-  const auto lower = static_cast<std::size_t>(std::floor(position));
-  const auto upper = static_cast<std::size_t>(std::ceil(position));
-  return sorted_values[lower] +
-         (position - static_cast<double>(lower)) *
-             (sorted_values[upper] - sorted_values[lower]);
+inline double linear_percentile(std::span<const double> values, double cutoff) {
+  return linear_quantile(values, cutoff);
 }
 
 inline double inverse_standard_normal_cdf(double confidence) {

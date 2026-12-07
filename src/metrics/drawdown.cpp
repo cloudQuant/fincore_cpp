@@ -1,9 +1,15 @@
 #include <fincore/metrics/drawdown.hpp>
 
+#include <fincore/detail/calendar_math.hpp>
+#include <fincore/detail/column_checks.hpp>
+
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <optional>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -82,15 +88,7 @@ std::vector<underwater_event> scan_underwater_events(
 
 double elapsed_utc_days(const fincore::timestamp start,
                         const fincore::timestamp end) {
-    constexpr __int128 nanoseconds_per_day =
-        static_cast<__int128>(86'400) * 1'000'000'000;
-    const __int128 elapsed =
-        static_cast<__int128>(end) - static_cast<__int128>(start);
-    __int128 days = elapsed / nanoseconds_per_day;
-    if (elapsed < 0 && elapsed % nanoseconds_per_day != 0) {
-        --days;
-    }
-    return static_cast<double>(days);
+    return fincore::detail::elapsed_utc_days(start, end);
 }
 
 const underwater_event* maximum_event(
@@ -180,13 +178,15 @@ double max_drawdown(const dataframe& returns, std::string_view column) {
         return std::numeric_limits<double>::quiet_NaN();
     }
 
-    const auto drawdowns = drawdown_series(returns, column);
-    const auto drawdown_values =
-        require_double_column(drawdowns, returns_column);
+    double wealth = 100.0;
+    double peak = wealth;
     double result = std::numeric_limits<double>::quiet_NaN();
-    for (const double value : drawdown_values) {
-        if (!std::isnan(value) && (std::isnan(result) || value < result)) {
-            result = value;
+    for (const double value : values) {
+        wealth *= 1.0 + (std::isnan(value) ? 0.0 : value);
+        peak = std::fmax(peak, wealth);
+        const double drawdown = (wealth - peak) / peak;
+        if (!std::isnan(drawdown) && (std::isnan(result) || drawdown < result)) {
+            result = drawdown;
         }
     }
     return result;
@@ -238,6 +238,40 @@ std::optional<drawdown_window> max_drawdown_window(
                            maximum->recovery};
 }
 
+std::optional<drawdown_window> max_drawdown_underwater(
+    const dataframe& underwater, std::string_view column) {
+    const auto values = require_double_column(underwater, column);
+    const auto& index = underwater.get_index();
+    if (values.empty()) {
+        return std::nullopt;
+    }
+    std::size_t valley = 0U;
+    double minimum = values[0];
+    for (std::size_t position = 1U; position < values.size(); ++position) {
+        if (values[position] < minimum) {
+            minimum = values[position];
+            valley = position;
+        }
+    }
+    if (!std::isfinite(minimum) || minimum >= 0.0) {
+        return std::nullopt;
+    }
+    std::size_t peak = 0U;
+    for (std::size_t position = 0U; position <= valley; ++position) {
+        if (values[position] == 0.0) {
+            peak = position;
+        }
+    }
+    std::optional<timestamp> recovery;
+    for (std::size_t position = valley; position < values.size(); ++position) {
+        if (values[position] == 0.0) {
+            recovery = index[position];
+            break;
+        }
+    }
+    return drawdown_window{index[peak], index[valley], recovery};
+}
+
 double max_drawdown_days(const dataframe& returns, std::string_view column) {
     const auto values = require_double_column(returns, column);
     if (values.empty()) {
@@ -248,7 +282,6 @@ double max_drawdown_days(const dataframe& returns, std::string_view column) {
     return event == nullptr ? 0.0
                             : elapsed_utc_days(event->peak, event->valley);
 }
-
 double max_drawdown_weeks(const dataframe& returns, std::string_view column) {
     return max_drawdown_days(returns, column) / 7.0;
 }
@@ -289,7 +322,8 @@ double second_max_drawdown(const dataframe& returns,
     return ranked_drawdown(returns, column, 1U);
 }
 
-double third_max_drawdown(const dataframe& returns, std::string_view column) {
+double third_max_drawdown(const dataframe& returns,
+                           std::string_view column) {
     return ranked_drawdown(returns, column, 2U);
 }
 
@@ -311,6 +345,160 @@ double third_max_drawdown_days(const dataframe& returns,
 double third_max_drawdown_recovery_days(const dataframe& returns,
                                         std::string_view column) {
     return ranked_recovery_days(returns, column, 2U);
+}
+
+namespace {
+
+struct drawdown_indices {
+    std::size_t peak;
+    std::size_t valley;
+    std::optional<std::size_t> recovery;
+};
+
+std::vector<double> underwater_values(std::span<const double> values) {
+    std::vector<double> underwater;
+    underwater.reserve(values.size());
+    double wealth = 1.0;
+    double peak = wealth;
+    for (const double value : values) {
+        wealth *= 1.0 + (std::isnan(value) ? 0.0 : value);
+        peak = std::fmax(peak, wealth);
+        underwater.push_back((wealth - peak) / peak);
+    }
+    return underwater;
+}
+
+std::vector<drawdown_indices> top_drawdown_indices(
+    const std::vector<double>& underwater, const std::size_t top) {
+    std::vector<drawdown_indices> result;
+    std::vector<std::size_t> active(underwater.size());
+    for (std::size_t position = 0; position < active.size(); ++position) {
+        active[position] = position;
+    }
+    for (std::size_t rank = 0; rank < top && !active.empty(); ++rank) {
+        double minimum = underwater[active.front()];
+        std::size_t valley_slot = 0;
+        for (std::size_t slot = 1; slot < active.size(); ++slot) {
+            if (underwater[active[slot]] < minimum) {
+                minimum = underwater[active[slot]];
+                valley_slot = slot;
+            }
+        }
+        if (minimum >= 0.0) {
+            break;
+        }
+
+        std::size_t peak_slot = 0;
+        for (std::size_t slot = 0; slot <= valley_slot; ++slot) {
+            if (underwater[active[slot]] == 0.0) {
+                peak_slot = slot;
+            }
+        }
+        std::optional<std::size_t> recovery_slot;
+        for (std::size_t slot = valley_slot; slot < active.size(); ++slot) {
+            if (underwater[active[slot]] == 0.0) {
+                recovery_slot = slot;
+                break;
+            }
+        }
+
+        result.push_back(
+            {active[peak_slot], active[valley_slot],
+             recovery_slot ? std::optional<std::size_t>(active[*recovery_slot])
+                           : std::nullopt});
+
+        if (recovery_slot) {
+            active.erase(
+                active.begin() + static_cast<std::ptrdiff_t>(peak_slot) + 1,
+                active.begin() + static_cast<std::ptrdiff_t>(*recovery_slot));
+        } else {
+            active.resize(peak_slot + 1U);
+        }
+    }
+    return result;
+}
+
+}  // namespace
+
+std::vector<drawdown_window> get_top_drawdowns(
+    const dataframe& returns,
+    const std::size_t top,
+    std::string_view column) {
+    detail::reject_embedded_nul(column);
+    const auto values = require_double_column(returns, column);
+    const auto& index = returns.get_index();
+    std::vector<drawdown_window> result;
+    if (values.empty() || top == 0) {
+        return result;
+    }
+
+    for (const auto& entry :
+         top_drawdown_indices(underwater_values(values), top)) {
+        result.push_back(
+            {index[entry.peak], index[entry.valley],
+             entry.recovery ? std::optional<timestamp>(index[*entry.recovery])
+                            : std::nullopt});
+    }
+    return result;
+}
+
+std::vector<drawdown_table_row> gen_drawdown_table(
+    const dataframe& returns,
+    const std::size_t top,
+    std::string_view column) {
+    detail::reject_embedded_nul(column);
+    const auto values = require_double_column(returns, column);
+    const auto& index = returns.get_index();
+    std::vector<drawdown_table_row> rows(top);
+    if (values.empty() || top == 0) {
+        return rows;
+    }
+
+    const auto underwater = underwater_values(values);
+    const auto windows = top_drawdown_indices(underwater, top);
+    for (std::size_t row = 0; row < windows.size(); ++row) {
+        const auto& window = windows[row];
+        rows[row].net_drawdown_percent = -underwater[window.valley] * 100.0;
+        rows[row].peak = index[window.peak];
+        rows[row].valley = index[window.valley];
+        if (window.recovery) {
+            rows[row].recovery = index[*window.recovery];
+            rows[row].duration_business_days = detail::business_days_inclusive(
+                index[window.peak], index[*window.recovery]);
+        }
+    }
+    return rows;
+}
+
+std::pair<std::optional<timestamp>, std::optional<timestamp>>
+max_drawdown_period(const dataframe& returns, std::string_view column) {
+    detail::reject_embedded_nul(column);
+    const auto values = require_double_column(returns, column);
+    const auto& index = returns.get_index();
+    if (values.empty()) {
+        return {std::nullopt, std::nullopt};
+    }
+
+    const auto underwater = underwater_values(values);
+    double minimum = underwater.front();
+    std::size_t valley = 0;
+    for (std::size_t position = 1; position < underwater.size(); ++position) {
+        if (underwater[position] < minimum) {
+            minimum = underwater[position];
+            valley = position;
+        }
+    }
+    if (minimum >= 0.0) {
+        return {index.front(), index.front()};
+    }
+
+    std::size_t peak = 0;
+    for (std::size_t position = 0; position <= valley; ++position) {
+        if (underwater[position] == 0.0) {
+            peak = position;
+        }
+    }
+    return {index[peak], index[valley]};
 }
 
 }  // namespace fincore

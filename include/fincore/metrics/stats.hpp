@@ -17,6 +17,17 @@ double serial_correlation(const dataframe& returns,
                           std::ptrdiff_t lag = 1,
                           std::string_view column = returns_column);
 
+double hurst_exponent(const dataframe& returns,
+                      std::string_view column = returns_column);
+
+double stutzer_index(const dataframe& returns,
+                     double target_return = 0.0,
+                     std::string_view column = returns_column);
+
+double r_cubed_turtle(const dataframe& returns,
+                      double annualization = daily_annualization,
+                      std::string_view column = returns_column);
+
 double win_rate(const dataframe& returns,
                 std::string_view column = returns_column);
 
@@ -27,6 +38,11 @@ double safe_correlation(const dataframe& returns,
                         const dataframe& benchmark,
                         std::string_view returns_column_name = returns_column,
                         std::string_view benchmark_column_name = benchmark_column);
+
+double r_cubed(const dataframe& returns,
+               const dataframe& benchmark,
+               std::string_view returns_column_name = returns_column,
+               std::string_view benchmark_column_name = benchmark_column);
 
 double relative_win_rate(const dataframe& returns,
                          const dataframe& benchmark,
