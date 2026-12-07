@@ -374,6 +374,30 @@ TEST(RuntimeOperationsFactor, FactorPerformanceAdaptersDispatch) {
                 1e-15);
 }
 
+TEST(RuntimeOperationsFactor, FactorWeightsRejectsMissingOrMistypedAssetColumn) {
+    const fincore::operation_catalog catalog(
+        fincore::attribution_factor_operations());
+    auto factor_data = empty_frame({0});
+    factor_data.load_column<std::int64_t>(
+        "date", {0}, hmdf::nan_policy::dont_pad_with_nans);
+
+    const auto expect_message = [&](const char* expected) {
+        try {
+            static_cast<void>(run(catalog,
+                                  "factor_analysis.performance.factor_weights",
+                                  {{"factor_data", factor_data}}));
+            FAIL() << "expected an input error";
+        } catch (const fincore::input_error& error) {
+            EXPECT_NE(std::string{error.what()}.find(expected),
+                      std::string::npos);
+        }
+    };
+    expect_message("required string column is absent: asset");
+    factor_data.load_column<double>(
+        "asset", {1.0}, hmdf::nan_policy::dont_pad_with_nans);
+    expect_message("required column must be a string column: asset");
+}
+
 TEST(RuntimeOperationsFactor, CalendarAndInferenceAdaptersDispatch) {
     const fincore::operation_catalog catalog(
         fincore::attribution_factor_operations());

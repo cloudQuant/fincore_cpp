@@ -79,8 +79,12 @@ const dataframe* optional_frame(const runtime_inputs& inputs,
                                 const std::string& name);
 bool has_column_of_type(const dataframe& frame, const std::string& name,
                         std::type_index type);
+// The returned column is owned by frame and remains valid while frame is alive
+// and its column storage is unchanged. The lookup name is not borrowed.
 const std::vector<std::string>& require_string_column(const dataframe& frame,
-                                                      const std::string& name);
+                                                      std::string_view name);
+const std::vector<std::string>& require_string_column(const dataframe&& frame,
+                                                      std::string_view name) = delete;
 std::vector<std::int64_t> int64_values(const dataframe& frame,
                                        const std::string& name);
 std::vector<int> int_values(const dataframe& frame, const std::string& name);

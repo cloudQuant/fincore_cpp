@@ -174,7 +174,8 @@ bool has_column_of_type(const dataframe& frame, const std::string& name,
 }
 
 const std::vector<std::string>&
-require_string_column(const dataframe& frame, const std::string& name) {
+require_string_column(const dataframe& frame, const std::string_view name_view) {
+    const std::string name{name_view};
     if (!frame.has_column(name.c_str())) {
         throw input_error{"required string column is absent: " + name};
     }
