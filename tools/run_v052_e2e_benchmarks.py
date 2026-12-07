@@ -49,6 +49,7 @@ CANONICAL_CASES: tuple[str, ...] = (
     "bench_05_attribution_suite",
     "bench_06_risk_garch_evt_2520d",
     "bench_07_efficient_frontier_20a_25pts",
+    "bench_07b_risk_parity_20a",
     "bench_08_pit_materialize_10k_252d",
     "bench_09_factor_analyze_by_group_50k",
 )
@@ -434,6 +435,7 @@ def verify_consistency(ctx: dict[str, Any], cpp: dict[str, Any]) -> list[dict[st
         roll_up_down_capture,
     )
     from fincore.optimization.frontier import efficient_frontier
+    from fincore.optimization.risk_parity import risk_parity
     from fincore.portfolio.round_trips import extract_round_trips, gen_round_trip_stats
     from fincore.report.factor.compute import build_factor_report
     from fincore.report.portfolio.compute import build_portfolio_report
@@ -986,6 +988,18 @@ def verify_consistency(ctx: dict[str, Any], cpp: dict[str, Any]) -> list[dict[st
         5e-5,
     )
 
+    rp = risk_parity(ctx["ef_ret_df"])
+    record(
+        "bench_07b_risk_parity_20a",
+        "risk_parity_20a_weights_and_rc",
+        max(
+            max_abs_diff(rp["weights"], crf["rp_weights"]),
+            max_abs_diff(rp["risk_contributions"], crf["rp_rc"]),
+            abs(float(rp["volatility"]) - crf["rp_vol"]),
+        ),
+        1e-6,
+    )
+
     return checks
 
 
@@ -1009,6 +1023,7 @@ def make_python_runners(ctx: dict[str, Any]) -> dict[str, Callable[[], Any]]:
         roll_up_down_capture,
     )
     from fincore.optimization.frontier import efficient_frontier
+    from fincore.optimization.risk_parity import risk_parity
     from fincore.portfolio.round_trips import extract_round_trips, gen_round_trip_stats
     from fincore.report.factor.compute import build_factor_report
     from fincore.report.portfolio.compute import build_portfolio_report
@@ -1072,6 +1087,10 @@ def make_python_runners(ctx: dict[str, Any]) -> dict[str, Callable[[], Any]]:
             periods_per_year=252.0,
         )
         return len(ef["frontier_returns"])
+
+    def run_b07b() -> Any:
+        rp = risk_parity(ctx["ef_ret_df"])
+        return float(rp["volatility"])
 
     def run_b08() -> Any:
         m = materialize_pit_factor(ctx["pit_df"], ctx["pit_eval_dates"])
@@ -1196,6 +1215,7 @@ def make_python_runners(ctx: dict[str, Any]) -> dict[str, Callable[[], Any]]:
         "bench_05_attribution_suite": run_b05,
         "bench_06_risk_garch_evt_2520d": run_b06,
         "bench_07_efficient_frontier_20a_25pts": run_b07,
+        "bench_07b_risk_parity_20a": run_b07b,
         "bench_08_pit_materialize_10k_252d": run_b08,
         "bench_09_factor_analyze_by_group_50k": run_b09,
         "fa_stage1_prepare_50k": run_fa_s1,

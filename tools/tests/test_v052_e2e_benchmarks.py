@@ -7,9 +7,10 @@ from tools import run_v052_e2e_benchmarks as e2e
 
 
 class V052E2EBenchmarkTests(unittest.TestCase):
-    def test_canonical_cases_cover_nine_in_memory_suites(self) -> None:
-        self.assertEqual(len(e2e.CANONICAL_CASES), 9)
+    def test_canonical_cases_cover_ten_in_memory_suites(self) -> None:
+        self.assertEqual(len(e2e.CANONICAL_CASES), 10)
         self.assertEqual(e2e.CANONICAL_CASES[0], "bench_01_rolling_suite_2520d")
+        self.assertIn("bench_07b_risk_parity_20a", e2e.CANONICAL_CASES)
         self.assertEqual(e2e.CANONICAL_CASES[-1], "bench_09_factor_analyze_by_group_50k")
 
     def test_max_abs_diff_enforces_shape_and_nan_masks(self) -> None:

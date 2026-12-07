@@ -153,7 +153,7 @@ fincore_enable_warnings(fincore_tests)
 fincore_enable_sanitizers(fincore_tests)
 
 include(GoogleTest)
-gtest_discover_tests(fincore_tests)
+gtest_discover_tests(fincore_tests DISCOVERY_TIMEOUT 30)
 
 if (TARGET fincore_implot)
     add_test(

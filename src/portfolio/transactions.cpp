@@ -560,24 +560,67 @@ std::vector<double> rolling_mean_dollar_volume(
     const std::string& symbol, const std::size_t window) {
     const auto price_values = require_double_column(prices, symbol);
     const auto volume_values = require_double_column(volumes, symbol);
-    std::vector<double> result(price_values.size(), nan);
-    for (std::size_t row = window; row < price_values.size(); ++row) {
-        double total = 0.0;
-        bool valid = true;
-        for (std::size_t offset = row - window; offset < row; ++offset) {
-            const double dollar_volume =
-                price_values[offset] * volume_values[offset];
-            if (std::isnan(dollar_volume)) {
-                valid = false;
-                break;
-            }
-            total += dollar_volume;
+    const std::size_t count = price_values.size();
+    std::vector<double> result(count, nan);
+    if (count <= window) {
+        return result;
+    }
+
+    std::vector<double> dollar_volumes(count);
+    for (std::size_t i = 0U; i < count; ++i) {
+        dollar_volumes[i] = price_values[i] * volume_values[i];
+    }
+
+    double running_sum = 0.0;
+    std::size_t nan_count = 0U;
+    std::size_t inf_count = 0U;
+    for (std::size_t i = 0U; i < window; ++i) {
+        const double dv = dollar_volumes[i];
+        if (std::isnan(dv)) {
+            ++nan_count;
+        } else if (std::isinf(dv)) {
+            ++inf_count;
+        } else {
+            running_sum += dv;
         }
-        if (valid) {
+    }
+
+    for (std::size_t row = window; row < count; ++row) {
+        if (nan_count == 0U) {
+            double total = running_sum;
+            if (inf_count != 0U || (row & 255U) == 0U ||
+                !std::isfinite(total)) {
+                total = 0.0;
+                for (std::size_t offset = row - window; offset < row;
+                     ++offset) {
+                    total += dollar_volumes[offset];
+                }
+                if (inf_count == 0U && std::isfinite(total)) {
+                    running_sum = total;
+                }
+            }
             const double average = total / static_cast<double>(window);
-            if (average != 0.0) {
+            if (!std::isnan(average) && average != 0.0) {
                 result[row] = average;
             }
+        }
+
+        const double outgoing = dollar_volumes[row - window];
+        if (std::isnan(outgoing)) {
+            --nan_count;
+        } else if (std::isinf(outgoing)) {
+            --inf_count;
+        } else {
+            running_sum -= outgoing;
+        }
+
+        const double incoming = dollar_volumes[row];
+        if (std::isnan(incoming)) {
+            ++nan_count;
+        } else if (std::isinf(incoming)) {
+            ++inf_count;
+        } else {
+            running_sum += incoming;
         }
     }
     return result;

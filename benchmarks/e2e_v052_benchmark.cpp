@@ -13,6 +13,7 @@
 #include <fincore/metrics/perf_stats.hpp>
 #include <fincore/metrics/rolling.hpp>
 #include <fincore/optimization/frontier.hpp>
+#include <fincore/optimization/risk_parity.hpp>
 #include <fincore/portfolio/round_trips.hpp>
 #include <fincore/report/html.hpp>
 #include <fincore/report/models.hpp>
@@ -632,6 +633,10 @@ double run_case_once(const Fixture& fx, std::string_view case_name) {
         auto ef = fincore::efficient_frontier(fx.ef_ret_df, fcfg);
         return ef.max_sharpe_ratio + ef.min_variance.volatility;
     }
+    if (case_name == "bench_07b_risk_parity_20a") {
+        auto rp = fincore::risk_parity(fx.ef_ret_df);
+        return rp.volatility + rp.weights.front() + rp.risk_contributions.front();
+    }
     if (case_name == "risk_and_frontier_e2e") {
         auto g11 = fincore::fit_garch11(fx.pf_ret_df, false);
         auto gjr = fincore::fit_gjr_garch(fx.pf_ret_df);
@@ -1163,6 +1168,7 @@ void write_verify_json(const Fixture& fx, const std::string& out_path) {
     fcfg.max_weight = 1.0;
     fcfg.periods_per_year = 252.0;
     const auto ef = fincore::efficient_frontier(fx.ef_ret_df, fcfg);
+    const auto rp = fincore::risk_parity(fx.ef_ret_df);
 
     js << "  \"risk_frontier\": {\n";
     js << "    \"fixed_garch_ll\": " << jnum(fixed_ll) << ",\n";
@@ -1186,7 +1192,10 @@ void write_verify_json(const Fixture& fx, const std::string& out_path) {
        << "," << jnum(ef.min_variance.volatility) << "],\n";
     js << "    \"ef_max_sharpe\": [" << jnum(ef.max_sharpe.expected_return)
        << "," << jnum(ef.max_sharpe.volatility) << ","
-       << jnum(ef.max_sharpe_ratio) << "]\n";
+       << jnum(ef.max_sharpe_ratio) << "],\n";
+    js << "    \"rp_weights\": " << jvec(rp.weights) << ",\n";
+    js << "    \"rp_rc\": " << jvec(rp.risk_contributions) << ",\n";
+    js << "    \"rp_vol\": " << jnum(rp.volatility) << "\n";
     js << "  }\n";
 
     js << "}\n";

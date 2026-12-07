@@ -1,11 +1,15 @@
 #include <fincore/calendar.hpp>
 #include <fincore/data.hpp>
 #include <fincore/dataframe.hpp>
+#include <fincore/detail/digest.hpp>
 #include <fincore/errors.hpp>
 
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdint>
+#include <limits>
+#include <span>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -256,6 +260,42 @@ TEST(DataSnapshotTest, CanonicalCsvIncludesIndexAndColumns) {
   const std::string u64_csv = fincore::canonical_dataframe_csv(u64_frame);
   EXPECT_NE(u64_csv.find(",18446744073709551615\n"), std::string::npos);
   EXPECT_EQ(u64_csv.find(",-1\n"), std::string::npos);
+
+  // Verify multi-chunk (> 16 KB) streaming SHA-256 matches canonical CSV digest.
+  fincore::dataframe large_frame;
+  constexpr std::size_t rows = 600U;
+  std::vector<fincore::timestamp> idx(rows);
+  std::vector<double> vals(rows);
+  std::vector<bool> flags(rows);
+  std::vector<std::string> notes(rows);
+  for (std::size_t r = 0U; r < rows; ++r) {
+    idx[r] = fincore::utc_timestamp(2020, 1, 2) +
+             static_cast<fincore::timestamp>(r) * 86'400'000'000'000LL;
+    if (r % 17U == 0U) {
+      vals[r] = std::numeric_limits<double>::quiet_NaN();
+    } else if (r % 29U == 0U) {
+      vals[r] = (r % 2U == 0U) ? std::numeric_limits<double>::infinity()
+                               : -std::numeric_limits<double>::infinity();
+    } else {
+      vals[r] = static_cast<double>(r) * 1.125 - 50.0;
+    }
+    flags[r] = (r % 3U == 0U);
+    notes[r] = "note,\"row\" #" + std::to_string(r);
+  }
+  large_frame.load_index(std::move(idx));
+  large_frame.load_column<double>("val", std::move(vals),
+                                  hmdf::nan_policy::dont_pad_with_nans);
+  large_frame.load_column<bool>("flag", std::move(flags),
+                                hmdf::nan_policy::dont_pad_with_nans);
+  large_frame.load_column<std::string>("note,col", std::move(notes),
+                                       hmdf::nan_policy::dont_pad_with_nans);
+  const std::string large_csv = fincore::canonical_dataframe_csv(large_frame);
+  ASSERT_GT(large_csv.size(), 24000U);
+  const std::string expected_sha = fincore::detail::sha256_hex(
+      std::span<const std::uint8_t>(
+          reinterpret_cast<const std::uint8_t*>(large_csv.data()),
+          large_csv.size()));
+  EXPECT_EQ(fincore::dataframe_content_sha256(large_frame), expected_sha);
 }
 
 }  // namespace

@@ -1,18 +1,17 @@
 #include <fincore/factor/artifacts.hpp>
 
+#include <fincore/detail/calendar_math.hpp>
 #include <fincore/detail/json.hpp>
 #include <fincore/factor/exceptions.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <iomanip>
 #include <limits>
-#include <locale>
 #include <map>
 #include <numeric>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -25,17 +24,17 @@ constexpr double quiet_nan = std::numeric_limits<double>::quiet_NaN();
 constexpr double pi = 3.14159265358979323846;
 
 std::string format_number(const double value) {
-    if (!std::isfinite(value)) {
+    if (!std::isfinite(value) || value == 0.0) {
         return "0";
     }
-    std::ostringstream stream;
-    stream.imbue(std::locale::classic());
-    stream << std::setprecision(6) << std::defaultfloat << value;
-    std::string text = stream.str();
-    if (text == "-0") {
-        text = "0";
+    char buffer[32];
+    const auto conv = std::to_chars(
+        buffer, buffer + sizeof(buffer), value,
+        std::chars_format::general, 6);
+    if (conv.ec != std::errc{}) {
+        return "0";
     }
-    return text;
+    return std::string(buffer, static_cast<std::size_t>(conv.ptr - buffer));
 }
 
 std::string escape_xml(const std::string& text) {
@@ -134,10 +133,12 @@ double map_y(const double value, const double minimum, const double maximum) {
 std::string polyline(const std::vector<double>& xs,
                      const std::vector<double>& ys, const std::string& color,
                      const double width, const double opacity = 1.0) {
-    std::string output = "<polyline fill=\"none\" stroke=\"" + color +
-                         "\" stroke-width=\"" + format_number(width) +
-                         "\" stroke-opacity=\"" + format_number(opacity) +
-                         "\" points=\"";
+    std::string output;
+    output.reserve(96U + xs.size() * 18U);
+    output += "<polyline fill=\"none\" stroke=\"" + color +
+              "\" stroke-width=\"" + format_number(width) +
+              "\" stroke-opacity=\"" + format_number(opacity) +
+              "\" points=\"";
     for (std::size_t index = 0; index < xs.size(); ++index) {
         if (index != 0U) {
             output.push_back(' ');
@@ -157,17 +158,26 @@ const char* series_color(const std::size_t index) {
     return colors[index % 10U];
 }
 
-std::pair<int, int> year_month(const timestamp value) {
-    const std::string text = detail::format_timestamp(value);
-    if (text.size() < 7U) {
-        return {0, 1};
-    }
-    try {
-        return {std::stoi(text.substr(0U, 4U)),
-                std::stoi(text.substr(5U, 2U))};
-    } catch (const std::exception&) {
-        return {0, 1};
-    }
+std::pair<int, int> year_month(const timestamp value) noexcept {
+    const std::int64_t days = detail::utc_day_count(value) + 719468LL;
+    const std::int64_t era =
+        (days >= 0 ? days : days - 146096LL) / 146097LL;
+    const auto day_of_era =
+        static_cast<std::uint64_t>(days - era * 146097LL);
+    const auto year_of_era =
+        (day_of_era - day_of_era / 1460ULL + day_of_era / 36524ULL -
+         day_of_era / 146096ULL) /
+        365ULL;
+    const std::int64_t year_base =
+        static_cast<std::int64_t>(year_of_era) + era * 400LL;
+    const auto day_of_year =
+        day_of_era -
+        (365ULL * year_of_era + year_of_era / 4ULL - year_of_era / 100ULL);
+    const auto month_prime = (5ULL * day_of_year + 2ULL) / 153ULL;
+    const auto month =
+        month_prime < 10ULL ? month_prime + 3ULL : month_prime - 9ULL;
+    const std::int64_t year = year_base + (month <= 2ULL ? 1LL : 0LL);
+    return {static_cast<int>(year), static_cast<int>(month)};
 }
 
 double percentile(const std::vector<double>& sorted, const double fraction) {
