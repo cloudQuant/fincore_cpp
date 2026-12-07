@@ -1,0 +1,75 @@
+name: docs
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "mkdocs.yml"
+      - ".readthedocs.yaml"
+      - "mkdocs_docs/**"
+      - "docs/requirements-docs.txt"
+      - "README.md"
+      - "README_zh.md"
+      - "CHANGELOG.md"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "mkdocs.yml"
+      - ".readthedocs.yaml"
+      - "mkdocs_docs/**"
+      - "docs/requirements-docs.txt"
+      - "README.md"
+      - "README_zh.md"
+      - "CHANGELOG.md"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: build-site
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Configure Pages
+        if: github.event_name != 'pull_request'
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
+
+      - name: Install MkDocs Dependencies & Build Site
+        run: |
+          python3 -m venv .ci-venv
+          .ci-venv/bin/pip install --upgrade pip -r docs/requirements-docs.txt
+          .ci-venv/bin/mkdocs build --strict
+
+      - name: Upload Pages Artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+        with:
+          path: site
+
+  deploy:
+    name: deploy-pages
+    if: github.event_name != 'pull_request'
+    needs: build
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
