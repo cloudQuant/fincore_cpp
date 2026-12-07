@@ -293,7 +293,6 @@ TEST(Runtime, ValidatesCatalogAndResolution) {
               }}})),
         fincore::input_error);
 
-    std::make_shared<int>(0);
     const auto other = fincore::operation_catalog(
         {{"other.op", "other.op", "demo",
           [](const fincore::runtime_inputs&) {

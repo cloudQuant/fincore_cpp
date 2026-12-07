@@ -355,8 +355,9 @@ TEST(FactorSerialization, RejectsDeepNestingOverlongUtf8SurrogatesAndControlChar
     {
         auto bad_int = base.as_object();
         auto cfg = bad_int.at("config").as_object();
-        cfg["turnover_periods"] = fincore::factor_value::array_type{
-            fincore::factor_value{std::int64_t{5'000'000'000LL}}};
+        fincore::factor_value::array_type oversized_periods;
+        oversized_periods.emplace_back(std::int64_t{5'000'000'000LL});
+        cfg["turnover_periods"] = fincore::factor_value{std::move(oversized_periods)};
         bad_int["config"] = fincore::factor_value{std::move(cfg)};
         EXPECT_THROW(static_cast<void>(fincore::deserialize_factor_model(
                          fincore::to_json_string(fincore::factor_value{std::move(bad_int)}))),
