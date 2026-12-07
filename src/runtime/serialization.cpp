@@ -329,7 +329,11 @@ private:
   std::size_t position_ = 0U;
 };
 
-void append_json(std::string &output, const json_value &value) {
+void append_json(std::string &output, const json_value &value,
+                 const std::size_t depth = 0U) {
+  if (depth > 128U) {
+    invalid_json("excessive JSON nesting depth");
+  }
   if (std::holds_alternative<std::nullptr_t>(value.data)) {
     output += "null";
   } else if (const auto *boolean = std::get_if<bool>(&value.data)) {
@@ -347,7 +351,7 @@ void append_json(std::string &output, const json_value &value) {
         output.push_back(',');
       }
       first = false;
-      append_json(output, item);
+      append_json(output, item, depth + 1U);
     }
     output.push_back(']');
   } else {
@@ -362,7 +366,7 @@ void append_json(std::string &output, const json_value &value) {
       validate_utf8(key);
       detail::append_json_string(output, key);
       output.push_back(':');
-      append_json(output, item);
+      append_json(output, item, depth + 1U);
     }
     output.push_back('}');
   }

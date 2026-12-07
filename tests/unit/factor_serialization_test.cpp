@@ -290,4 +290,43 @@ TEST(FactorSerialization, ResearchErrorsUseStructuredCategories) {
     }
 }
 
+TEST(FactorSerialization, RejectsDeepNestingOverlongUtf8SurrogatesAndControlChars) {
+    // 1. Deeply nested JSON arrays / objects must fail cleanly without stack overflow.
+    const std::string deep_arrays = std::string(200U, '[') + "1" + std::string(200U, ']');
+    EXPECT_THROW(static_cast<void>(fincore::parse_json_value(deep_arrays)),
+                 fincore::input_error);
+
+    const std::string ok_arrays = std::string(120U, '[') + "1" + std::string(120U, ']');
+    EXPECT_NO_THROW(static_cast<void>(fincore::parse_json_value(ok_arrays)));
+
+    // 2. Unescaped control characters (< 0x20) in JSON string literals must be rejected.
+    EXPECT_THROW(static_cast<void>(fincore::parse_json_value("\"line1\nline2\"")),
+                 fincore::input_error);
+    EXPECT_THROW(static_cast<void>(fincore::parse_json_value(
+                     std::string_view{"\"nul\0byte\"", 10U})),
+                 fincore::input_error);
+
+    // 3. Lone low/high UTF-16 surrogates in \uXXXX must be rejected, valid pairs succeed.
+    EXPECT_THROW(static_cast<void>(fincore::parse_json_value("\"\\udc00\"")),
+                 fincore::input_error);
+    EXPECT_THROW(static_cast<void>(fincore::parse_json_value("\"\\ud800\"")),
+                 fincore::input_error);
+    const auto emoji = fincore::parse_json_value("\"\\ud83d\\ude80\"");
+    EXPECT_EQ(emoji.as_string(), "\xF0\x9F\x9A\x80");
+    EXPECT_EQ(fincore::parse_json_value(fincore::to_json_string(emoji)).as_string(),
+              "\xF0\x9F\x9A\x80");
+
+    // 4. Overlong UTF-8 and UTF-8 encoded surrogates must be rejected on both sides.
+    const std::string overlong_2{"\xC0\xA2", 2U};
+    const std::string overlong_3{"\xE0\x80\xA2", 3U};
+    const std::string overlong_4{"\xF0\x80\x80\xA2", 4U};
+    const std::string utf8_surrogate{"\xED\xA0\x80", 3U};
+    for (const auto& bad : {overlong_2, overlong_3, overlong_4, utf8_surrogate}) {
+        EXPECT_THROW(static_cast<void>(fincore::to_json_string(fincore::factor_value{bad})),
+                     fincore::input_error);
+        EXPECT_THROW(static_cast<void>(fincore::parse_json_value("\"" + bad + "\"")),
+                     fincore::input_error);
+    }
+}
+
 }  // namespace

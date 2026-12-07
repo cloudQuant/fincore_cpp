@@ -192,9 +192,53 @@ inline std::string format_timestamp(const timestamp value) {
     return result;
 }
 
+inline void validate_utf8_strict(
+    const std::string_view text,
+    const std::string_view error_message = "report text must be valid UTF-8") {
+    for (std::size_t pos = 0U; pos < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[pos]);
+        if (lead < 0x80U) {
+            ++pos;
+            continue;
+        }
+        std::uint32_t code_point = 0U;
+        std::size_t length = 0U;
+        if (lead >= 0xC2U && lead <= 0xDFU) {
+            code_point = lead & 0x1FU;
+            length = 2U;
+        } else if (lead >= 0xE0U && lead <= 0xEFU) {
+            code_point = lead & 0x0FU;
+            length = 3U;
+        } else if (lead >= 0xF0U && lead <= 0xF4U) {
+            code_point = lead & 0x07U;
+            length = 4U;
+        } else {
+            throw input_error{std::string(error_message)};
+        }
+        if (pos + length > text.size()) {
+            throw input_error{std::string(error_message)};
+        }
+        for (std::size_t offset = 1U; offset < length; ++offset) {
+            const auto cont = static_cast<unsigned char>(text[pos + offset]);
+            if ((cont & 0xC0U) != 0x80U) {
+                throw input_error{std::string(error_message)};
+            }
+            code_point = (code_point << 6U) | (cont & 0x3FU);
+        }
+        if ((length == 3U && code_point < 0x800U) ||
+            (length == 4U && code_point < 0x10000U) ||
+            (code_point >= 0xD800U && code_point <= 0xDFFFU) ||
+            code_point > 0x10FFFFU) {
+            throw input_error{std::string(error_message)};
+        }
+        pos += length;
+    }
+}
+
 template <typename Sink>
 inline void append_unicode_escape(Sink& output, std::uint32_t code_point) {
-    if (code_point > 0x10FFFFU) {
+    if (code_point > 0x10FFFFU ||
+        (code_point >= 0xD800U && code_point <= 0xDFFFU)) {
         throw input_error{"report text must be valid UTF-8"};
     }
     static constexpr char hex[] = "0123456789abcdef";
@@ -264,13 +308,13 @@ inline void append_json_string(Sink& output, const std::string_view text) {
 
         std::uint32_t code_point = 0U;
         std::size_t length = 0U;
-        if ((character & 0xE0U) == 0xC0U) {
+        if (character >= 0xC2U && character <= 0xDFU) {
             code_point = character & 0x1FU;
             length = 2U;
-        } else if ((character & 0xF0U) == 0xE0U) {
+        } else if (character >= 0xE0U && character <= 0xEFU) {
             code_point = character & 0x0FU;
             length = 3U;
-        } else if ((character & 0xF8U) == 0xF0U) {
+        } else if (character >= 0xF0U && character <= 0xF4U) {
             code_point = character & 0x07U;
             length = 4U;
         } else {
@@ -286,6 +330,12 @@ inline void append_json_string(Sink& output, const std::string_view text) {
                 throw input_error{"report text must be valid UTF-8"};
             }
             code_point = (code_point << 6U) | (continuation & 0x3FU);
+        }
+        if ((length == 3U && code_point < 0x800U) ||
+            (length == 4U && code_point < 0x10000U) ||
+            (code_point >= 0xD800U && code_point <= 0xDFFFU) ||
+            code_point > 0x10FFFFU) {
+            throw input_error{"report text must be valid UTF-8"};
         }
         append_unicode_escape(output, code_point);
         position += length;

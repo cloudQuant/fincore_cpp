@@ -264,7 +264,7 @@ public:
 
     factor_value parse() {
         skip_whitespace();
-        factor_value value = parse_value();
+        factor_value value = parse_value(0U);
         skip_whitespace();
         if (position_ != text_.size()) {
             throw input_error{"unexpected trailing JSON content"};
@@ -273,16 +273,21 @@ public:
     }
 
 private:
-    factor_value parse_value() {
+    static constexpr std::size_t maximum_depth = 128U;
+
+    factor_value parse_value(const std::size_t depth) {
+        if (depth > maximum_depth) {
+            throw input_error{"excessive JSON nesting depth"};
+        }
         if (position_ >= text_.size()) {
             throw input_error{"unexpected end of JSON input"};
         }
         const char character = text_[position_];
         switch (character) {
             case '{':
-                return parse_object();
+                return parse_object(depth + 1U);
             case '[':
-                return parse_array();
+                return parse_array(depth + 1U);
             case '"':
                 return factor_value{parse_string()};
             case 't':
@@ -299,7 +304,7 @@ private:
         }
     }
 
-    factor_value parse_object() {
+    factor_value parse_object(const std::size_t depth) {
         ++position_;
         factor_value::object_type object;
         skip_whitespace();
@@ -319,7 +324,7 @@ private:
             }
             ++position_;
             skip_whitespace();
-            object.emplace(std::move(key), parse_value());
+            object.emplace(std::move(key), parse_value(depth));
             skip_whitespace();
             if (position_ >= text_.size()) {
                 throw input_error{"unterminated JSON object"};
@@ -336,7 +341,7 @@ private:
         }
     }
 
-    factor_value parse_array() {
+    factor_value parse_array(const std::size_t depth) {
         ++position_;
         factor_value::array_type array;
         skip_whitespace();
@@ -346,7 +351,7 @@ private:
         }
         while (true) {
             skip_whitespace();
-            array.push_back(parse_value());
+            array.push_back(parse_value(depth));
             skip_whitespace();
             if (position_ >= text_.size()) {
                 throw input_error{"unterminated JSON array"};
@@ -409,12 +414,17 @@ private:
         ++position_;
         std::string result;
         while (position_ < text_.size()) {
-            const char character = text_[position_++];
-            if (character == '"') {
+            const auto raw = static_cast<unsigned char>(text_[position_++]);
+            if (raw == '"') {
+                detail::validate_utf8_strict(
+                    result, "JSON string must be valid UTF-8");
                 return result;
             }
-            if (character != '\\') {
-                result.push_back(character);
+            if (raw < 0x20U) {
+                throw input_error{"unescaped JSON control character"};
+            }
+            if (raw != '\\') {
+                result.push_back(static_cast<char>(raw));
                 continue;
             }
             if (position_ >= text_.size()) {
@@ -458,6 +468,8 @@ private:
                         code_point =
                             0x10000U + ((code_point - 0xD800U) << 10U) +
                             (low - 0xDC00U);
+                    } else if (code_point >= 0xDC00U && code_point <= 0xDFFFU) {
+                        throw input_error{"invalid JSON surrogate pair"};
                     }
                     append_utf8(result, code_point);
                     break;
@@ -574,7 +586,12 @@ const factor_value* factor_value::find(const std::string_view key) const noexcep
 std::string to_json_string(const factor_value& value) {
     std::string output;
     detail::json_writer writer(output);
-    const auto write = [&writer](const factor_value& item, const auto& self) -> void {
+    const auto write = [&writer](const factor_value& item,
+                                 const std::size_t depth,
+                                 const auto& self) -> void {
+        if (depth > 128U) {
+            throw input_error{"excessive JSON nesting depth"};
+        }
         if (item.is_null()) {
             writer.value_null();
         } else if (item.is_bool()) {
@@ -588,19 +605,19 @@ std::string to_json_string(const factor_value& value) {
         } else if (item.is_array()) {
             writer.begin_array();
             for (const factor_value& entry : item.as_array()) {
-                self(entry, self);
+                self(entry, depth + 1U, self);
             }
             writer.end_array();
         } else {
             writer.begin_object();
             for (const auto& [key, entry] : item.as_object()) {
                 writer.key(key);
-                self(entry, self);
+                self(entry, depth + 1U, self);
             }
             writer.end_object();
         }
     };
-    write(value, write);
+    write(value, 0U, write);
     return output;
 }
 
@@ -707,7 +724,12 @@ factor_model_envelope deserialize_factor_model(const std::string_view text) {
 std::string detail::canonical_factor_value(const factor_value& value) {
     std::string output;
     output.reserve(256U);
-    const auto encode = [&output](const factor_value& item, const auto& self) -> void {
+    const auto encode = [&output](const factor_value& item,
+                                  const std::size_t depth,
+                                  const auto& self) -> void {
+        if (depth > 128U) {
+            throw input_error{"excessive factor value nesting depth"};
+        }
         if (item.is_null()) {
             output += "N";
             return;
@@ -744,7 +766,7 @@ std::string detail::canonical_factor_value(const factor_value& value) {
             output += "A";
             append_big_endian(output, item.as_array().size());
             for (const factor_value& entry : item.as_array()) {
-                self(entry, self);
+                self(entry, depth + 1U, self);
             }
             return;
         }
@@ -753,11 +775,11 @@ std::string detail::canonical_factor_value(const factor_value& value) {
         for (const auto& [key, entry] : item.as_object()) {
             append_big_endian(output, key.size());
             output += key;
-            self(entry, self);
+            self(entry, depth + 1U, self);
         }
     };
     output += "fincore-factor-value-v1";
-    encode(value, encode);
+    encode(value, 0U, encode);
     return output;
 }
 
