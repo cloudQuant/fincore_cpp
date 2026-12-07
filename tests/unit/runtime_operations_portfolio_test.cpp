@@ -12,6 +12,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -91,13 +92,13 @@ dataframe exceptions_fixture() {
 }
 
 const operation_spec& find_spec(const std::vector<operation_spec>& specs,
-                                const std::string& id) {
+                                const std::string_view id) {
     for (const auto& spec : specs) {
         if (spec.operation_id == id) {
             return spec;
         }
     }
-    throw std::runtime_error("operation not declared: " + id);
+    throw std::runtime_error("operation not declared: " + std::string{id});
 }
 
 std::string domain_of(const std::string& id) {
