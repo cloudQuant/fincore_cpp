@@ -411,7 +411,8 @@ void append_portfolio_positions_operations(
         "get_long_short_notional",
         R"({"required":{"positions":"dataframe"},"optional":{"cash_column_name":"string"}})",
         true, std::string{no_rng}, [](const runtime_inputs& inputs) {
-            const auto& positions = require_frame(inputs, "positions");
+            const std::string positions_name = "positions";
+            const auto& positions = require_frame(inputs, positions_name);
             const auto result = get_long_short_notional(
                 positions,
                 optional_string(inputs, "cash_column_name", "cash"));

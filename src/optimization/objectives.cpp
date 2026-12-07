@@ -220,8 +220,9 @@ portfolio_optimization_result optimize_portfolio(
     const auto problem = detail::load_portfolio_problem(returns, 252.0);
     const auto constraints =
         build_constraints(config, problem.asset_names);
-    if (problem.mean.size() * constraints.upper < 1.0 - 1e-12 ||
-        problem.mean.size() * constraints.lower > 1.0 + 1e-12) {
+    const double asset_count = static_cast<double>(problem.mean.size());
+    if (asset_count * constraints.upper < 1.0 - 1e-12 ||
+        asset_count * constraints.lower > 1.0 + 1e-12) {
         throw optimization_error{
             "weight bounds are infeasible for a fully invested portfolio"};
     }

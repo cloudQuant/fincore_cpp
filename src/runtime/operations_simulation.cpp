@@ -590,7 +590,8 @@ void append_simulation_operations(std::vector<operation_spec>& operations) {
         "fincore.simulation.base.validate_returns", "validate_returns",
         R"({"required":{"returns":"dataframe"},"optional":{"column":"string"}})",
         true, std::string{no_rng}, [](const runtime_inputs& inputs) {
-            const auto& returns = require_frame(inputs, "returns");
+            const std::string returns_name = "returns";
+            const auto& returns = require_frame(inputs, returns_name);
             const auto column = optional_string(inputs, "column", "returns");
             auto values = validate_returns(returns, column);
             return runtime_value(
@@ -778,7 +779,8 @@ void append_simulation_operations(std::vector<operation_spec>& operations) {
         "fincore.simulation.scenarios.stress_test", "stress_test",
         R"({"required":{"returns":"dataframe"},"optional":{"scenarios":"string","custom_scenarios":"dataframe"}})",
         true, std::string{no_rng}, [](const runtime_inputs& inputs) {
-            const auto& returns = require_frame(inputs, "returns");
+            const std::string returns_name = "returns";
+            const auto& returns = require_frame(inputs, returns_name);
             const auto* custom = optional_frame(inputs, "custom_scenarios");
             auto custom_scenarios =
                 custom == nullptr ? std::vector<custom_stress_scenario>{}

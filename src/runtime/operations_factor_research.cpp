@@ -120,7 +120,8 @@ runtime_value factor_rank_autocorrelation_op(
 }
 
 runtime_value cumulative_returns_op(const runtime_inputs& inputs) {
-    const auto& frame = require_frame(inputs, "returns");
+    const std::string returns_name = "returns";
+    const auto& frame = require_frame(inputs, returns_name);
     auto result = make_frame(std::vector<timestamp>(frame.get_index().begin(),
                                                     frame.get_index().end()));
     std::size_t columns = 0U;
@@ -168,7 +169,8 @@ runtime_value common_start_returns_op(const runtime_inputs& inputs) {
     if (demean_frame != nullptr) {
         demean_by = factor_series{};
         demean_by->dates = frame_dates(*demean_frame);
-        const auto& assets = require_string_column(*demean_frame, "asset");
+        const std::string asset_name = "asset";
+        const auto& assets = require_string_column(*demean_frame, asset_name);
         const std::string value_column =
             demean_frame->has_column("value") ? "value" : "factor";
         demean_by->values = double_values(*demean_frame, value_column);

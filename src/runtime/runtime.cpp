@@ -632,12 +632,12 @@ operation_catalog operation_catalog::with_extensions(
     return catalog;
 }
 
-operation_request::operation_request(std::string operation_id,
-                                     runtime_inputs inputs,
-                                     runtime_config config)
-    : operation_id(std::move(operation_id)),
-      inputs(std::move(inputs)),
-      config(std::move(config)) {
+operation_request::operation_request(std::string requested_operation_id,
+                                     runtime_inputs requested_inputs,
+                                     runtime_config requested_config)
+    : operation_id(std::move(requested_operation_id)),
+      inputs(std::move(requested_inputs)),
+      config(std::move(requested_config)) {
     if (this->operation_id.empty()) {
         throw input_error{"operation_id must be a non-empty string"};
     }

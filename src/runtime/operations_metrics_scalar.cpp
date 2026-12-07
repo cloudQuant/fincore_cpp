@@ -55,7 +55,8 @@ void append_metrics_scalar_part1(std::vector<operation_spec>& operations) {
     operations.push_back(make_operation(
         "metrics.alpha_beta.alpha_percentile_rank", "alpha_percentile_rank",
         [](const runtime_inputs& inputs) {
-            const auto& peers = require_frame(inputs, "peer_returns");
+            const std::string peers_name = "peer_returns";
+            const auto& peers = require_frame(inputs, peers_name);
             std::vector<dataframe> peer_frames;
             for (const auto& info : peers.get_columns_info<double>()) {
                 const std::string name(std::get<0>(info).c_str());

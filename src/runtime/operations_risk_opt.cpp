@@ -541,7 +541,8 @@ void append_risk_operations(std::vector<operation_spec>& operations) {
         "es_calibration_score",
         R"({"required":{"forecast_es":"double","realized":"dataframe","confidence_level":"double"},"optional":{}})",
         true, std::string{no_rng}, [](const runtime_inputs& inputs) {
-            const auto& realized = require_frame(inputs, "realized");
+            const std::string realized_name = "realized";
+            const auto& realized = require_frame(inputs, realized_name);
             const auto column = realized.has_column("realized")
                                     ? std::string{"realized"}
                                     : std::string{"returns"};
@@ -681,7 +682,8 @@ void append_risk_operations(std::vector<operation_spec>& operations) {
             parse_evt_tail(optional_string(inputs, "tail", "lower"));
         config.threshold = optional_number_value(inputs, "threshold");
         config.block_size = optional_size_value(inputs, "block_size");
-        const auto& returns = require_frame(inputs, "returns");
+        const std::string returns_name = "returns";
+        const auto& returns = require_frame(inputs, returns_name);
         return runtime_value(serialize_risk_estimate(
             expected_shortfall ? forecast_es(returns, config)
                                : forecast_var(returns, config)));

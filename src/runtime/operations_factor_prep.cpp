@@ -238,10 +238,13 @@ runtime_value prepare_pit_factor_data_op(const runtime_inputs& inputs) {
 runtime_value quantize_factor_op(const runtime_inputs& inputs) {
     const auto series = parse_factor_series(inputs, "factor_data");
     factor_grouping grouping;
-    const auto& frame = require_frame(inputs, "factor_data");
+    const std::string factor_data_name = "factor_data";
+    const auto& frame = require_frame(inputs, factor_data_name);
     if (frame.has_column("group")) {
-        const auto& assets = require_string_column(frame, "asset");
-        const auto& groups = require_string_column(frame, "group");
+        const std::string asset_name = "asset";
+        const std::string group_name = "group";
+        const auto& assets = require_string_column(frame, asset_name);
+        const auto& groups = require_string_column(frame, group_name);
         for (std::size_t row = 0U; row < assets.size(); ++row) {
             if (!groups[row].empty()) {
                 grouping.group_by_asset.emplace(assets[row], groups[row]);

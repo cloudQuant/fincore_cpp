@@ -157,21 +157,21 @@ class FamaFrenchModel {
 
     /// Fits the configured model and stores its alpha and betas.
     ///
-    /// An empty ``returns_column`` selects the first double column, matching
+    /// An empty ``returns_column_name`` selects the first double column, matching
     /// the source's single-asset DataFrame behaviour. The fit delegates to the
     /// native least-squares factor regression.
     ///
     /// @param returns Frame containing the dependent return series.
     /// @param factor_data Frame containing the configured factor columns and
     ///     sharing ``returns``' index.
-    /// @param returns_column Optional dependent column name.
+    /// @param returns_column_name Optional dependent column name.
     /// @return The native fit result and the factor betas for this model.
     /// @throws fincore_error If no double returns column can be selected.
     /// @throws input_error If the regression rejects the inputs or is rank
     ///     deficient.
     fama_french_fit_result fit(const dataframe& returns,
                                const dataframe& factor_data,
-                               std::string_view returns_column = {});
+                               std::string_view returns_column_name = {});
 
     /// Predicts fitted returns from factor data using the stored model.
     ///
@@ -196,7 +196,7 @@ class FamaFrenchModel {
     /// @param returns Frame containing the dependent return column.
     /// @param factor_data Frame containing the configured factor columns.
     /// @param rolling_window Optional trailing window length.
-    /// @param returns_column Optional dependent column name; an empty value
+    /// @param returns_column_name Optional dependent column name; an empty value
     ///     selects the first double column.
     /// @return A frame indexed like ``returns`` with ``alpha`` followed by one
     ///     column per configured factor.
@@ -206,7 +206,7 @@ class FamaFrenchModel {
     [[nodiscard]] dataframe get_factor_exposures(
         const dataframe& returns, const dataframe& factor_data,
         std::optional<std::size_t> rolling_window = std::nullopt,
-        std::string_view returns_column = {}) const;
+        std::string_view returns_column_name = {}) const;
 
     /// Fits the model and decomposes its mean return.
     ///
@@ -219,18 +219,18 @@ class FamaFrenchModel {
     ///
     /// @param returns Frame containing the dependent return series.
     /// @param factor_data Frame containing the configured factor columns.
-    /// @param returns_column Optional dependent column name.
+    /// @param returns_column_name Optional dependent column name.
     /// @return A map from component name to contribution.
     /// @throws fincore_error If the dependent return column cannot be
     ///     selected.
     /// @throws input_error If the regression rejects the inputs.
     [[nodiscard]] std::map<std::string, double> attribution_decomposition(
         const dataframe& returns, const dataframe& factor_data,
-        std::string_view returns_column = {});
+        std::string_view returns_column_name = {});
 
   private:
     [[nodiscard]] std::string resolve_returns_column(
-        const dataframe& returns, std::string_view returns_column) const;
+        const dataframe& returns, std::string_view returns_column_name) const;
 
     std::string model_type_;
     double risk_free_rate_{};
