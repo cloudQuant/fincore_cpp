@@ -171,6 +171,7 @@ if (TARGET fincore_implot)
         NAME ImPlotAdapterCompile
         COMMAND "${CMAKE_COMMAND}"
             "-DBINARY_DIR=${CMAKE_BINARY_DIR}"
+            "-DBUILD_CONFIG=$<CONFIG>"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/compile/implot_adapter_compile_test.cmake")
 endif()
 
