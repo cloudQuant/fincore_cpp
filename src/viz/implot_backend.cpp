@@ -19,12 +19,25 @@ namespace {
 
 constexpr double backend_nanoseconds_per_day = 86'400'000'000'000.0;
 
+constexpr bool fits_plot_count(const std::size_t count) noexcept {
+    return count > 0U &&
+           count <= static_cast<std::size_t>(std::numeric_limits<int>::max());
+}
+
+constexpr bool has_grid_capacity(const std::size_t rows,
+                                 const std::size_t columns,
+                                 const std::size_t value_count) noexcept {
+    return fits_plot_count(rows) && fits_plot_count(columns) &&
+           rows <= value_count / columns;
+}
+
 int format_date_axis(double value, char* buffer, int size, void*);
 
 void plot_series(const dataframe& frame, std::string_view column,
                  std::string_view title, std::string_view label) {
     const auto values = require_double_column(frame, column);
-    if (values.empty()) {
+    if (!fits_plot_count(values.size()) ||
+        frame.get_index().size() != values.size()) {
         return;
     }
 
@@ -36,9 +49,9 @@ void plot_series(const dataframe& frame, std::string_view column,
 
     const std::string plot_title{title};
     const std::string series_label{label};
-    if (ImPlot::BeginPlot(plot_title.data())) {
+    if (ImPlot::BeginPlot(plot_title.c_str())) {
         ImPlot::SetupAxisFormat(ImAxis_X1, format_date_axis);
-        ImPlot::PlotLine(series_label.data(), x.data(), values.data(),
+        ImPlot::PlotLine(series_label.c_str(), x.data(), values.data(),
                          static_cast<int>(values.size()));
         ImPlot::EndPlot();
     }
@@ -56,8 +69,21 @@ std::vector<double> day_axis(const std::vector<timestamp>& index) {
 ImVec4 benchmark_color() { return ImVec4(0.45F, 0.45F, 0.45F, 1.0F); }
 
 int format_date_axis(double value, char* buffer, int size, void*) {
-    const auto nanoseconds = static_cast<timestamp>(
-        std::llround(value * backend_nanoseconds_per_day));
+    if (buffer == nullptr || size <= 0) {
+        return 0;
+    }
+    if (!std::isfinite(value)) {
+        buffer[0] = '\0';
+        return 0;
+    }
+    const double scaled = value * backend_nanoseconds_per_day;
+    constexpr double min_ts = -9.2233720368547748e18;
+    constexpr double max_ts = 9.2233720368547748e18;
+    if (!std::isfinite(scaled) || scaled < min_ts || scaled > max_ts) {
+        buffer[0] = '\0';
+        return 0;
+    }
+    const auto nanoseconds = static_cast<timestamp>(std::llround(scaled));
     const std::string text = detail::format_timestamp(nanoseconds);
     const std::string date = text.substr(0, 10);
     std::snprintf(buffer, static_cast<std::size_t>(size), "%s",
@@ -65,6 +91,13 @@ int format_date_axis(double value, char* buffer, int size, void*) {
     return static_cast<int>(date.size());
 }
 
+bool has_renderable_series(const std::vector<chart_series>& traces) noexcept {
+    return std::any_of(
+        traces.begin(), traces.end(), [](const chart_series& trace) {
+            return fits_plot_count(trace.values.size()) &&
+                   trace.index.size() == trace.values.size();
+        });
+}
 
 }  // namespace
 
@@ -82,7 +115,8 @@ void plot_rolling_metric(const dataframe& frame, std::string_view column,
 }
 
 void plot_monthly_heatmap(const heat_grid& grid) {
-    if (grid.years.empty() || grid.values.empty()) {
+    if (!has_grid_capacity(grid.years.size(), grid.columns.size(),
+                           grid.values.size())) {
         return;
     }
     if (!ImPlot::BeginPlot(grid.title.c_str())) {
@@ -135,7 +169,8 @@ void plot_monthly_heatmap(const heat_grid& grid) {
 }
 
 void plot_series_chart(const series_chart& chart) {
-    if (chart.series.empty() || !ImPlot::BeginPlot(chart.title.c_str())) {
+    if (!has_renderable_series(chart.series) ||
+        !ImPlot::BeginPlot(chart.title.c_str())) {
         return;
     }
     ImPlot::SetupAxes(nullptr, chart.y_label.c_str());
@@ -143,7 +178,8 @@ void plot_series_chart(const series_chart& chart) {
     double minimum = std::numeric_limits<double>::infinity();
     double maximum = -std::numeric_limits<double>::infinity();
     for (const auto& series : chart.series) {
-        if (series.index.empty()) {
+        if (!fits_plot_count(series.values.size()) ||
+            series.index.size() != series.values.size()) {
             continue;
         }
         const auto x = day_axis(series.index);
@@ -171,13 +207,15 @@ void plot_series_chart(const series_chart& chart) {
 }
 
 void plot_drawdown_chart(const series_chart& chart) {
-    if (chart.series.empty() || !ImPlot::BeginPlot(chart.title.c_str())) {
+    if (!has_renderable_series(chart.series) ||
+        !ImPlot::BeginPlot(chart.title.c_str())) {
         return;
     }
     ImPlot::SetupAxes(nullptr, chart.y_label.c_str());
     ImPlot::SetupAxisFormat(ImAxis_X1, format_date_axis);
     for (const auto& series : chart.series) {
-        if (series.index.empty()) {
+        if (!fits_plot_count(series.values.size()) ||
+            series.index.size() != series.values.size()) {
             continue;
         }
         const auto x = day_axis(series.index);
@@ -197,7 +235,10 @@ void plot_drawdown_chart(const series_chart& chart) {
 }
 
 void plot_bar_chart(const bar_chart& chart) {
-    if (chart.values.empty() || !ImPlot::BeginPlot("Grouped bars")) {
+    if (!has_grid_capacity(chart.series_labels.size(),
+                           chart.group_labels.size(),
+                           chart.values.size()) ||
+        !ImPlot::BeginPlot("Grouped bars")) {
         return;
     }
     ImPlot::SetupAxes(nullptr, nullptr);
@@ -211,11 +252,17 @@ void plot_bar_chart(const bar_chart& chart) {
     for (const auto& label : chart.group_labels) {
         group_pointers.push_back(label.c_str());
     }
-    ImPlot::SetupAxisTicks(
-        ImAxis_X1, 0.0,
-        static_cast<double>(chart.group_labels.size()) - 1.0,
-        static_cast<int>(chart.group_labels.size()),
-        group_pointers.data());
+    if (chart.group_labels.size() >= 2U) {
+        ImPlot::SetupAxisTicks(
+            ImAxis_X1, 0.0,
+            static_cast<double>(chart.group_labels.size()) - 1.0,
+            static_cast<int>(chart.group_labels.size()),
+            group_pointers.data());
+    } else {
+        const double single_tick = 0.0;
+        ImPlot::SetupAxisTicks(ImAxis_X1, &single_tick, 1,
+                               group_pointers.data());
+    }
     ImPlot::PlotBarGroups(
         series_pointers.data(), chart.values.data(),
         static_cast<int>(chart.series_labels.size()),
@@ -224,7 +271,9 @@ void plot_bar_chart(const bar_chart& chart) {
 }
 
 void plot_histogram(const histogram_bins& bins) {
-    if (bins.counts.empty() || !ImPlot::BeginPlot("Distribution")) {
+    if (!fits_plot_count(bins.counts.size()) ||
+        bins.edges.size() < bins.counts.size() + 1U ||
+        !ImPlot::BeginPlot("Distribution")) {
         return;
     }
     std::vector<double> centers;
@@ -242,7 +291,9 @@ void plot_histogram(const histogram_bins& bins) {
 }
 
 void plot_correlation_matrix(const correlation_matrix& matrix) {
-    if (matrix.labels.empty() || !ImPlot::BeginPlot("Correlation")) {
+    if (!has_grid_capacity(matrix.labels.size(), matrix.labels.size(),
+                           matrix.values.size()) ||
+        !ImPlot::BeginPlot("Correlation")) {
         return;
     }
     std::vector<const char*> pointers;
@@ -273,7 +324,8 @@ void plot_correlation_matrix(const correlation_matrix& matrix) {
 }
 
 void plot_frontier_chart(const frontier_chart_data& chart) {
-    if (chart.volatilities.empty() ||
+    if (!fits_plot_count(chart.volatilities.size()) ||
+        chart.returns.size() != chart.volatilities.size() ||
         !ImPlot::BeginPlot("Efficient Frontier")) {
         return;
     }
@@ -306,7 +358,7 @@ void plot_quantile_cumulative_chart(const quantile_cumulative_chart& chart) {
     ImPlot::SetupAxisFormat(ImAxis_X1, format_date_axis);
     for (const auto& series : chart.series) {
         const auto x = day_axis(series.dates);
-        if (x.empty() || x.size() != series.values.size()) {
+        if (!fits_plot_count(x.size()) || x.size() != series.values.size()) {
             continue;
         }
         const std::string label = "Q" + std::to_string(series.quantile);
@@ -317,17 +369,14 @@ void plot_quantile_cumulative_chart(const quantile_cumulative_chart& chart) {
 }
 
 void plot_events_distribution_chart(const events_distribution_chart& chart) {
-    if (!chart.valid || chart.counts.empty() ||
+    if (!chart.valid || !fits_plot_count(chart.counts.size()) ||
+        chart.bucket_starts.size() != chart.counts.size() ||
         !ImPlot::BeginPlot(chart.title.c_str())) {
         return;
     }
     ImPlot::SetupAxes(chart.x_label.c_str(), chart.y_label.c_str());
     ImPlot::SetupAxisFormat(ImAxis_X1, format_date_axis);
     const auto x = day_axis(chart.bucket_starts);
-    if (x.size() != chart.counts.size() || x.empty()) {
-        ImPlot::EndPlot();
-        return;
-    }
     const double width =
         x.size() > 1U ? (x.back() - x.front()) / static_cast<double>(x.size())
                       : 1.0;
@@ -338,7 +387,7 @@ void plot_events_distribution_chart(const events_distribution_chart& chart) {
 
 void plot_qq_chart(const qq_chart& chart) {
     for (const auto& series : chart.series) {
-        if (series.theoretical_quantiles.empty() ||
+        if (!fits_plot_count(series.theoretical_quantiles.size()) ||
             series.theoretical_quantiles.size() !=
                 series.observed_quantiles.size()) {
             continue;
@@ -372,18 +421,20 @@ void plot_spread_time_series(const spread_time_series_chart& chart) {
     ImPlot::SetupAxisFormat(ImAxis_X1, format_date_axis);
     const auto x = day_axis(chart.dates);
     const std::size_t count = std::min(x.size(), chart.spreads.size());
-    if (count != 0U) {
+    if (fits_plot_count(count)) {
         ImPlot::PlotLine("Spread", x.data(), chart.spreads.data(),
                          static_cast<int>(count));
-    }
-    if (chart.rolling_mean.size() >= count && count != 0U) {
-        ImPlot::PlotLine("Rolling mean", x.data(),
-                         chart.rolling_mean.data(), static_cast<int>(count));
-    }
-    if (chart.band_lower.size() >= count && chart.band_upper.size() >= count &&
-        count != 0U) {
-        ImPlot::PlotShaded("Band", x.data(), chart.band_lower.data(),
-                           chart.band_upper.data(), static_cast<int>(count));
+        if (chart.rolling_mean.size() >= count) {
+            ImPlot::PlotLine("Rolling mean", x.data(),
+                             chart.rolling_mean.data(),
+                             static_cast<int>(count));
+        }
+        if (chart.band_lower.size() >= count &&
+            chart.band_upper.size() >= count) {
+            ImPlot::PlotShaded("Band", x.data(), chart.band_lower.data(),
+                               chart.band_upper.data(),
+                               static_cast<int>(count));
+        }
     }
     const std::array<double, 2> zero_x{
         static_cast<double>(chart.dates.front()) / backend_nanoseconds_per_day,
@@ -413,7 +464,7 @@ void plot_violin_chart(const violin_chart& chart) {
     }
     ImPlot::SetupAxes(chart.y_label.c_str(), "Quantile");
     for (const auto& group : chart.groups) {
-        if (group.density_x.empty() ||
+        if (!fits_plot_count(group.density_x.size()) ||
             group.density_x.size() != group.density_y.size()) {
             continue;
         }

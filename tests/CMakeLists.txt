@@ -156,6 +156,17 @@ include(GoogleTest)
 gtest_discover_tests(fincore_tests DISCOVERY_TIMEOUT 30)
 
 if (TARGET fincore_implot)
+    add_executable(fincore_implot_tests
+        unit/implot_backend_test.cpp)
+    target_link_libraries(fincore_implot_tests PRIVATE
+        fincore::implot
+        implot
+        imgui
+        GTest::gtest_main)
+    fincore_enable_warnings(fincore_implot_tests)
+    fincore_enable_sanitizers(fincore_implot_tests)
+    gtest_discover_tests(fincore_implot_tests DISCOVERY_TIMEOUT 30)
+
     add_test(
         NAME ImPlotAdapterCompile
         COMMAND "${CMAKE_COMMAND}"
