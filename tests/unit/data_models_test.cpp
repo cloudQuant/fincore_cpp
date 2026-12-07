@@ -38,6 +38,10 @@ class fake_provider final : public fincore::data_provider {
       throw std::runtime_error(
           "no data for BAD from https://api.example/query?function=DAILY&apikey=SUPER_SECRET_KEY&symbol=BAD (Bearer tok_live_999)");
     }
+    if (symbol == "AUTH_LEAK") {
+      throw std::runtime_error(
+          "upstream feed://svc_user:TOP_SECRET_PW@feed.invalid/v1?client_secret=CS_777&password=PW_888 [Basic dXNlcjpwYXNz, x-api-key: XKEY_999, Token TOK_555]");
+    }
     return make_prices();
   }
 
@@ -93,6 +97,19 @@ TEST(DataProviderTest, ValidateDatesParsesIsoAndRejectsInvalidOrder) {
                                              "2020-01-02 16:00:00");
   EXPECT_EQ(with_time_start, fincore::utc_timestamp(2020, 1, 1, 9, 30));
   EXPECT_EQ(with_time_end, fincore::utc_timestamp(2020, 1, 2, 16, 0));
+
+  const auto [utc_z_start, utc_offset_end] =
+      fincore::data_provider::validate_dates("2020-01-01T09:30:00Z",
+                                             "2020-01-02T16:00:00.250000+00:00");
+  EXPECT_EQ(utc_z_start, fincore::utc_timestamp(2020, 1, 1, 9, 30));
+  EXPECT_EQ(utc_offset_end,
+            fincore::utc_timestamp(2020, 1, 2, 16, 0, 0, 250000000U));
+  EXPECT_THROW(fincore::data_provider::validate_dates("2020-01-01Z",
+                                                      "2020-01-02"),
+               fincore::fincore_error);
+  EXPECT_THROW(fincore::data_provider::validate_dates("2020-01-01T09:30:00+08:00",
+                                                      "2020-01-02T16:00:00Z"),
+               fincore::fincore_error);
 
   EXPECT_THROW(fincore::data_provider::validate_dates("2020-01-01",
                                                       "2020-01-01"),
@@ -169,6 +186,27 @@ TEST(DataProviderTest, FetchMultipleStrictRaisesBatchFetchError) {
     ASSERT_EQ(error.partial_results().size(), 1U);
     EXPECT_TRUE(error.partial_results().count("GOOD") == 1U);
     EXPECT_NE(std::string(error.what()).find("1 symbol(s)"), std::string::npos);
+  }
+
+  try {
+    provider.fetch_multiple({"AUTH_LEAK"}, "2020-01-01T00:00:00Z",
+                            "2020-12-31T23:59:59+00:00", "1d", std::nullopt,
+                            true);
+    FAIL() << "expected batch_fetch_error";
+  } catch (const fincore::batch_fetch_error& error) {
+    const std::string& msg = error.errors().at("AUTH_LEAK");
+    EXPECT_NE(msg.find("feed://svc_user:***@feed.invalid"), std::string::npos);
+    EXPECT_NE(msg.find("client_secret=***"), std::string::npos);
+    EXPECT_NE(msg.find("password=***"), std::string::npos);
+    EXPECT_NE(msg.find("Basic ***"), std::string::npos);
+    EXPECT_NE(msg.find("x-api-key: ***"), std::string::npos);
+    EXPECT_NE(msg.find("Token ***"), std::string::npos);
+    EXPECT_EQ(msg.find("TOP_SECRET_PW"), std::string::npos);
+    EXPECT_EQ(msg.find("CS_777"), std::string::npos);
+    EXPECT_EQ(msg.find("PW_888"), std::string::npos);
+    EXPECT_EQ(msg.find("dXNlcjpwYXNz"), std::string::npos);
+    EXPECT_EQ(msg.find("XKEY_999"), std::string::npos);
+    EXPECT_EQ(msg.find("TOK_555"), std::string::npos);
   }
 }
 

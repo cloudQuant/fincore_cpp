@@ -14,7 +14,7 @@
 namespace fincore {
 namespace {
 
-timestamp parse_iso_utc(const std::string_view text) {
+timestamp parse_iso_utc(std::string_view text) {
   const auto fail = []() -> timestamp {
     throw fincore_error{validation_error("Invalid date values")};
   };
@@ -44,6 +44,14 @@ timestamp parse_iso_utc(const std::string_view text) {
     if ((text[10] != 'T' && text[10] != ' ') || text.size() < 19U) {
       return fail();
     }
+    if (text.ends_with('Z') || text.ends_with('z')) {
+      text.remove_suffix(1U);
+    } else if (text.ends_with("+00:00") || text.ends_with("-00:00")) {
+      text.remove_suffix(6U);
+    }
+    if (text.size() < 19U) {
+      return fail();
+    }
     hour = number(11U, 2U);
     if (text[13] != ':') {
       return fail();
@@ -54,7 +62,7 @@ timestamp parse_iso_utc(const std::string_view text) {
     }
     second = number(17U, 2U);
     if (text.size() > 19U) {
-      if (text[19] != '.' || text.size() > 29U) {
+      if (text[19] != '.' || text.size() == 20U || text.size() > 29U) {
         return fail();
       }
       unsigned fraction = 0U;
@@ -154,14 +162,27 @@ bool is_sensitive_query_key(const std::string_view key) noexcept {
          equals_ascii_case_insensitive(key, "api_key") ||
          equals_ascii_case_insensitive(key, "token") ||
          equals_ascii_case_insensitive(key, "access_token") ||
+         equals_ascii_case_insensitive(key, "auth_token") ||
+         equals_ascii_case_insensitive(key, "session_token") ||
+         equals_ascii_case_insensitive(key, "refresh_token") ||
          equals_ascii_case_insensitive(key, "secret") ||
+         equals_ascii_case_insensitive(key, "client_secret") ||
+         equals_ascii_case_insensitive(key, "password") ||
+         equals_ascii_case_insensitive(key, "passwd") ||
+         equals_ascii_case_insensitive(key, "pwd") ||
+         equals_ascii_case_insensitive(key, "private_key") ||
          equals_ascii_case_insensitive(key, "key");
 }
 
 bool is_value_terminator(const char ch) noexcept {
   return ch == '&' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' ||
          ch == '"' || ch == '\'' || ch == ')' || ch == ']' || ch == '>' ||
-         ch == '#';
+         ch == '#' || ch == ',' || ch == ';';
+}
+
+bool is_ascii_alnum(const char ch) noexcept {
+  return (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') ||
+         (ch >= 'a' && ch <= 'z');
 }
 
 std::string sanitize_provider_error(const std::string_view message) {
@@ -170,6 +191,31 @@ std::string sanitize_provider_error(const std::string_view message) {
   std::size_t cursor = 0U;
   while (cursor < message.size()) {
     const char ch = message[cursor];
+    if (ch == ':' && cursor > 0U && cursor + 3U < message.size() &&
+        message[cursor + 1U] == '/' && message[cursor + 2U] == '/') {
+      std::size_t auth_start = cursor + 3U;
+      std::size_t auth_end = auth_start;
+      while (auth_end < message.size() && message[auth_end] != '/' &&
+             message[auth_end] != '?' && !is_value_terminator(message[auth_end])) {
+        ++auth_end;
+      }
+      const std::string_view authority =
+          message.substr(auth_start, auth_end - auth_start);
+      const std::size_t at_offset = authority.rfind('@');
+      if (at_offset != std::string_view::npos) {
+        sanitized.append("://");
+        const std::string_view userinfo = authority.substr(0U, at_offset);
+        const std::size_t colon_offset = userinfo.find(':');
+        if (colon_offset != std::string_view::npos) {
+          sanitized.append(userinfo.substr(0U, colon_offset));
+          sanitized.append(":***@");
+        } else {
+          sanitized.append("***@");
+        }
+        cursor = auth_start + at_offset + 1U;
+        continue;
+      }
+    }
     if (ch == '?' || ch == '&') {
       sanitized.push_back(ch);
       ++cursor;
@@ -192,15 +238,54 @@ std::string sanitize_provider_error(const std::string_view message) {
       }
       continue;
     }
-    if ((ch == 'B' || ch == 'b') && cursor + 7U <= message.size() &&
-        equals_ascii_case_insensitive(message.substr(cursor, 7U), "bearer ")) {
-      sanitized.append(message.substr(cursor, 7U));
-      cursor += 7U;
-      while (cursor < message.size() && !is_value_terminator(message[cursor])) {
-        ++cursor;
+    const bool token_boundary =
+        cursor == 0U || !is_ascii_alnum(message[cursor - 1U]);
+    if (token_boundary) {
+      bool matched_header = false;
+      for (const std::string_view header : {"x-api-key:", "api-key:"}) {
+        if (cursor + header.size() <= message.size() &&
+            equals_ascii_case_insensitive(message.substr(cursor, header.size()),
+                                          header)) {
+          sanitized.append(message.substr(cursor, header.size()));
+          cursor += header.size();
+          while (cursor < message.size() &&
+                 (message[cursor] == ' ' || message[cursor] == '\t')) {
+            sanitized.push_back(message[cursor]);
+            ++cursor;
+          }
+          while (cursor < message.size() &&
+                 !is_value_terminator(message[cursor])) {
+            ++cursor;
+          }
+          sanitized.append("***");
+          matched_header = true;
+          break;
+        }
       }
-      sanitized.append("***");
-      continue;
+      if (matched_header) {
+        continue;
+      }
+      if (cursor + 7U <= message.size() &&
+          equals_ascii_case_insensitive(message.substr(cursor, 7U), "bearer ")) {
+        sanitized.append(message.substr(cursor, 7U));
+        cursor += 7U;
+        while (cursor < message.size() && !is_value_terminator(message[cursor])) {
+          ++cursor;
+        }
+        sanitized.append("***");
+        continue;
+      }
+      if (cursor + 6U <= message.size() &&
+          (message.substr(cursor, 6U) == "Basic " ||
+           message.substr(cursor, 6U) == "Token ")) {
+        sanitized.append(message.substr(cursor, 6U));
+        cursor += 6U;
+        while (cursor < message.size() && !is_value_terminator(message[cursor])) {
+          ++cursor;
+        }
+        sanitized.append("***");
+        continue;
+      }
     }
     sanitized.push_back(ch);
     ++cursor;
