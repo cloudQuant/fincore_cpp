@@ -419,6 +419,27 @@ TEST(OptimizationPortfolio, TwentyAssetActiveSetFrontierIsConvexAndExact) {
         }
         EXPECT_LE(ef.frontier_sharpe[i], ef.max_sharpe_ratio + 1e-8);
     }
+
+    const auto rp = fincore::risk_parity(frame);
+    ASSERT_EQ(rp.weights.size(), 20U);
+    double rp_sum = 0.0;
+    for (std::size_t i = 0; i < 20U; ++i) {
+        rp_sum += rp.weights[i];
+        EXPECT_NEAR(rp.risk_contributions[i] / rp.volatility, 0.05, 1e-11);
+    }
+    EXPECT_NEAR(rp_sum, 1.0, 1e-12);
+
+    const auto zero_budget_rp = fincore::risk_parity(
+        optimization_fixture(), std::vector<double>{0.0, 0.2, 0.3, 0.5});
+    ASSERT_EQ(zero_budget_rp.weights.size(), 4U);
+    EXPECT_NEAR(zero_budget_rp.risk_contributions[0] / zero_budget_rp.volatility,
+                0.0, 1e-4);
+    EXPECT_NEAR(zero_budget_rp.risk_contributions[1] / zero_budget_rp.volatility,
+                0.2, 1e-4);
+    EXPECT_NEAR(zero_budget_rp.risk_contributions[2] / zero_budget_rp.volatility,
+                0.3, 1e-4);
+    EXPECT_NEAR(zero_budget_rp.risk_contributions[3] / zero_budget_rp.volatility,
+                0.5, 1e-4);
 }
 
 }  // namespace
