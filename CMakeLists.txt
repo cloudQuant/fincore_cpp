@@ -76,11 +76,18 @@ add_library(fincore
     src/portfolio/capacity.cpp
     src/factor/calendar.cpp
     src/factor/data.cpp
-    src/factor/performance.cpp
+    src/factor/performance_ic.cpp
+    src/factor/performance_returns.cpp
+    src/factor/performance_turnover.cpp
     src/factor/costs.cpp
     src/factor/analysis.cpp
+    src/factor/analysis_fingerprint.cpp
     src/factor/report.cpp
     src/factor/research.cpp
+    src/factor/research_labels.cpp
+    src/factor/research_panel.cpp
+    src/factor/research_export.cpp
+    src/factor/research_detailed_prep.cpp
     src/factor/research_detailed.cpp
     src/factor/research_detailed_export.cpp
     src/factor/tears.cpp
@@ -88,6 +95,7 @@ add_library(fincore
     src/factor/portfolio.cpp
     src/factor/artifacts.cpp
     src/factor/serialization.cpp
+    src/factor/serialization_research.cpp
     src/factor/timedelta.cpp
     src/factor/workflows.cpp
     src/report/models.cpp
@@ -98,11 +106,22 @@ add_library(fincore
     src/report/renderers.cpp
     src/report/pdf.cpp
     src/runtime/runtime.cpp
-    src/runtime/operations_metrics.cpp
+    src/runtime/runtime_digest.cpp
+    src/runtime/operations_metrics_scalar.cpp
+    src/runtime/operations_metrics_rolling.cpp
+    src/runtime/operations_performance.cpp
     src/runtime/operations_portfolio.cpp
-    src/runtime/operations_factor.cpp
+    src/runtime/operations_risk_opt.cpp
+    src/runtime/operations_simulation.cpp
+    src/runtime/operations_factor_parse.cpp
+    src/runtime/operations_factor_frames.cpp
+    src/runtime/operations_factor_prep.cpp
+    src/runtime/operations_factor_analysis.cpp
+    src/runtime/operations_factor_research.cpp
+    src/runtime/operations_attribution.cpp
     src/runtime/utilities.cpp
     src/runtime/serialization.cpp
+    src/runtime/serialization_domain.cpp
     src/viz/chart_data.cpp
     src/viz/render_model.cpp
     src/viz/plotly_document.cpp
@@ -118,6 +137,7 @@ add_library(fincore
     src/version.cpp
     src/operations.cpp
     src/risk/garch.cpp
+    src/risk/garch_variants.cpp
     src/risk/evt.cpp
     src/risk/backtesting.cpp
     src/risk/walk_forward.cpp
@@ -141,8 +161,8 @@ add_library(fincore
     src/attribution/factor_attribution.cpp
     src/attribution/factor_prediction.cpp
     src/attribution/style.cpp
+    src/attribution/style_tilts.cpp
     src/attribution/fama_french.cpp
-    src/attribution/fama_french_patch.cpp
     src/attribution/performance.cpp
     src/simulation/scenarios.cpp
     src/simulation/base.cpp

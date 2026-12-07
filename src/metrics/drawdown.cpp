@@ -1,5 +1,8 @@
 #include <fincore/metrics/drawdown.hpp>
 
+#include <fincore/detail/calendar_math.hpp>
+#include <fincore/detail/column_checks.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -85,27 +88,7 @@ std::vector<underwater_event> scan_underwater_events(
 
 double elapsed_utc_days(const fincore::timestamp start,
                         const fincore::timestamp end) {
-    constexpr std::int64_t nanoseconds_per_day =
-        86'400LL * 1'000'000'000LL;
-    const auto floor_divmod = [](const std::int64_t value) {
-        auto quotient = value / nanoseconds_per_day;
-        auto remainder = value % nanoseconds_per_day;
-        if (remainder < 0) {
-            --quotient;
-            remainder += nanoseconds_per_day;
-        }
-        return std::pair{quotient, remainder};
-    };
-    const auto [end_days, end_remainder] = floor_divmod(end);
-    const auto [start_days, start_remainder] = floor_divmod(start);
-    auto days = end_days - start_days;
-    const auto remainder = end_remainder - start_remainder;
-    if (remainder < 0) {
-        --days;
-    } else if (remainder >= nanoseconds_per_day) {
-        ++days;
-    }
-    return static_cast<double>(days);
+    return fincore::detail::elapsed_utc_days(start, end);
 }
 
 const underwater_event* maximum_event(
@@ -435,45 +418,13 @@ std::vector<drawdown_indices> top_drawdown_indices(
     return result;
 }
 
-std::size_t business_days_inclusive(const fincore::timestamp start,
-                                    const fincore::timestamp end) {
-    constexpr long long nanoseconds_per_day = 86'400'000'000'000LL;
-    if (end < start) {
-        return 0;
-    }
-    const auto floor_divide = [](const long long value, const long long unit) {
-        long long quotient = value / unit;
-        if (value % unit != 0 && ((value < 0) != (unit < 0))) {
-            --quotient;
-        }
-        return quotient;
-    };
-    const long long start_day = floor_divide(start, nanoseconds_per_day);
-    const long long end_day = floor_divide(end, nanoseconds_per_day);
-    const auto total_days =
-        static_cast<unsigned long long>(end_day) -
-        static_cast<unsigned long long>(start_day) + 1ULL;
-    const auto full_weeks = total_days / 7ULL;
-    const auto remainder = total_days % 7ULL;
-    std::size_t count = static_cast<std::size_t>(full_weeks * 5ULL);
-    const long long start_weekday = ((start_day % 7) + 7 + 3) % 7;
-    for (unsigned long long offset = 0ULL; offset < remainder; ++offset) {
-        if ((start_weekday + static_cast<long long>(offset)) % 7 < 5) {
-            ++count;
-        }
-    }
-    return count;
-}
-
 }  // namespace
 
 std::vector<drawdown_window> get_top_drawdowns(
     const dataframe& returns,
     const std::size_t top,
     std::string_view column) {
-    if (column.find('\0') != std::string_view::npos) {
-        throw input_error{"column name must not contain an embedded NUL"};
-    }
+    detail::reject_embedded_nul(column);
     const auto values = require_double_column(returns, column);
     const auto& index = returns.get_index();
     std::vector<drawdown_window> result;
@@ -495,9 +446,7 @@ std::vector<drawdown_table_row> gen_drawdown_table(
     const dataframe& returns,
     const std::size_t top,
     std::string_view column) {
-    if (column.find('\0') != std::string_view::npos) {
-        throw input_error{"column name must not contain an embedded NUL"};
-    }
+    detail::reject_embedded_nul(column);
     const auto values = require_double_column(returns, column);
     const auto& index = returns.get_index();
     std::vector<drawdown_table_row> rows(top);
@@ -514,7 +463,7 @@ std::vector<drawdown_table_row> gen_drawdown_table(
         rows[row].valley = index[window.valley];
         if (window.recovery) {
             rows[row].recovery = index[*window.recovery];
-            rows[row].duration_business_days = business_days_inclusive(
+            rows[row].duration_business_days = detail::business_days_inclusive(
                 index[window.peak], index[*window.recovery]);
         }
     }
@@ -523,9 +472,7 @@ std::vector<drawdown_table_row> gen_drawdown_table(
 
 std::pair<std::optional<timestamp>, std::optional<timestamp>>
 max_drawdown_period(const dataframe& returns, std::string_view column) {
-    if (column.find('\0') != std::string_view::npos) {
-        throw input_error{"column name must not contain an embedded NUL"};
-    }
+    detail::reject_embedded_nul(column);
     const auto values = require_double_column(returns, column);
     const auto& index = returns.get_index();
     if (values.empty()) {

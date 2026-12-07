@@ -1,5 +1,6 @@
 #include <fincore/metrics/helpers.hpp>
 
+#include <fincore/detail/column_checks.hpp>
 #include <fincore/error.hpp>
 
 #include <algorithm>
@@ -24,12 +25,7 @@ constexpr std::int64_t nanoseconds_per_day = 86'400'000'000'000LL;
 
 void require_nonempty_name(const std::string_view name,
                            const char* const message) {
-    if (name.empty()) {
-        throw input_error{message};
-    }
-    if (name.find('\0') != std::string_view::npos) {
-        throw input_error{message};
-    }
+    detail::validate_column_name(name, message);
 }
 
 std::vector<timestamp> positional_index(const std::size_t count) {
@@ -199,33 +195,9 @@ std::vector<timestamp> synthetic_datetime_index(
     throw input_error{"unrecognized frequency"};
 }
 
-struct frame_columns {
-    std::vector<std::string> names;
-    std::vector<std::span<const double>> values;
-};
-
-frame_columns double_columns_or_throw(const dataframe& frame,
-                                      const char* const message) {
-    const auto shape = frame.shape();
-    const auto info = frame.get_columns_info<double>();
-    if (info.size() != shape.second) {
-        throw input_error{message};
-    }
-
-    frame_columns columns;
-    columns.names.reserve(info.size());
-    columns.values.reserve(info.size());
-    const auto& index = frame.get_index();
-    for (const auto& entry : info) {
-        const std::string name{std::get<0>(entry).c_str()};
-        const auto& values = frame.get_column<double>(name.c_str());
-        if (values.size() != index.size()) {
-            throw input_error{message};
-        }
-        columns.values.emplace_back(values.data(), values.size());
-        columns.names.push_back(name);
-    }
-    return columns;
+detail::named_double_columns double_columns_or_throw(
+    const dataframe& frame, const char* const message) {
+    return detail::extract_rectangular_double_columns(frame, message);
 }
 
 std::pair<dataframe, dataframe> align_frames(const dataframe& left,

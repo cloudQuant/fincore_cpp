@@ -2,6 +2,8 @@
 
 #include <fincore/attribution/fama_french.hpp>
 
+#include <type_traits>
+
 namespace fincore {
 
 /// Source-compatible compatibility facade for
@@ -13,5 +15,9 @@ namespace fincore {
 /// the pinned source, so the native alias deliberately maps to the owning
 /// :class:`FamaFrenchModel` rather than duplicating estimation state.
 using FamaFrenchModelPatch = FamaFrenchModel;
+
+static_assert(std::is_same_v<FamaFrenchModelPatch, FamaFrenchModel>,
+              "FamaFrenchModelPatch is a source-compatibility alias for the "
+              "canonical native Fama-French model");
 
 }  // namespace fincore

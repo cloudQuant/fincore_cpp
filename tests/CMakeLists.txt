@@ -11,6 +11,7 @@ fincore_enable_sanitizers(gtest_main)
 
 add_executable(fincore_tests
     unit/build_contract_test.cpp
+    unit/detail_primitives_test.cpp
     unit/calendar_test.cpp
     unit/dataframe_test.cpp
     unit/dataframe_semantics_test.cpp

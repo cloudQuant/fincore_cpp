@@ -1,5 +1,7 @@
 #pragma once
 
+#include <fincore/detail/quantiles.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -88,35 +90,11 @@ inline finite_pairs filter_finite_pairs(std::span<const double> first,
 
 inline double linear_percentile_inplace(std::vector<double> &values,
                                         double cutoff) {
-  if (values.empty() || !std::isfinite(cutoff) || cutoff < 0.0 ||
-      cutoff > 1.0) {
-    return nan;
-  }
-
-  const double position = cutoff * static_cast<double>(values.size() - 1);
-  const auto lower = static_cast<std::size_t>(std::floor(position));
-  const auto upper = static_cast<std::size_t>(std::ceil(position));
-  std::nth_element(values.begin(),
-                   values.begin() + static_cast<std::ptrdiff_t>(lower),
-                   values.end());
-  const double lower_val = values[lower];
-  if (lower == upper) {
-    return lower_val;
-  }
-  const double upper_val = *std::min_element(
-      values.begin() + static_cast<std::ptrdiff_t>(lower + 1U), values.end());
-  return lower_val +
-         (position - static_cast<double>(lower)) * (upper_val - lower_val);
+  return linear_quantile_inplace(std::span<double>{values}, cutoff);
 }
 
 inline double linear_percentile(std::span<const double> values, double cutoff) {
-  if (values.empty() || !std::isfinite(cutoff) || cutoff < 0.0 ||
-      cutoff > 1.0) {
-    return nan;
-  }
-
-  std::vector<double> work{values.begin(), values.end()};
-  return linear_percentile_inplace(work, cutoff);
+  return linear_quantile(values, cutoff);
 }
 
 inline double inverse_standard_normal_cdf(double confidence) {
