@@ -716,11 +716,11 @@ std::size_t draw_uniform_index(std::mt19937_64& engine,
                                const std::uint64_t bound,
                                const std::uint64_t threshold) noexcept {
 #if defined(__SIZEOF_INT128__)
-    unsigned __int128 product = static_cast<unsigned __int128>(engine()) * bound;
+    __uint128_t product = static_cast<__uint128_t>(engine()) * bound;
     auto low = static_cast<std::uint64_t>(product);
     if (low < bound) {
         while (low < threshold) {
-            product = static_cast<unsigned __int128>(engine()) * bound;
+            product = static_cast<__uint128_t>(engine()) * bound;
             low = static_cast<std::uint64_t>(product);
         }
     }

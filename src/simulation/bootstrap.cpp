@@ -257,7 +257,7 @@ struct bounded_sampler {
         }
 #if defined(__SIZEOF_INT128__)
         const auto q = static_cast<std::uint64_t>(
-            (static_cast<unsigned __int128>(word) * reciprocal) >> 64U);
+            (static_cast<__uint128_t>(word) * reciprocal) >> 64U);
         std::uint64_t r = word - q * bound_as_word;
         if (r >= bound_as_word) {
             r -= bound_as_word;

@@ -400,6 +400,27 @@ TEST(PerfStats, PerfStatsBootstrapIsDeterministicAndOrdered) {
         }
     }
 
+#if defined(__SIZEOF_INT128__)
+    // Pin the seeded multiply-high sampling sequence against explicit draws.
+    const std::vector<std::vector<std::size_t>> expected_draws{
+        {7, 6, 7, 1, 9, 0, 5, 3, 2, 3},
+        {0, 5, 6, 6, 8, 9, 7, 4, 0, 0},
+        {7, 1, 4, 1, 1, 0, 5, 4, 7, 1},
+        {7, 3, 7, 8, 0, 9, 7, 4, 2, 0},
+        {6, 4, 5, 4, 2, 6, 4, 3, 6, 4},
+        {4, 0, 0, 8, 4, 4, 9, 5, 6, 5},
+        {8, 4, 8, 4, 4, 3, 2, 5, 3, 7},
+        {3, 6, 7, 6, 8, 7, 6, 7, 4, 9},
+    };
+    const auto explicit_samples =
+        fincore::perf_stats_bootstrap(returns, expected_draws);
+    ASSERT_EQ(first.size(), explicit_samples.size());
+    for (std::size_t metric = 0; metric < first.size(); ++metric) {
+        expect_samples_equal(first[metric].samples,
+                             explicit_samples[metric].samples);
+    }
+#endif
+
     const auto different_seed = fincore::perf_stats_bootstrap(returns, 8, 43);
     bool any_difference = false;
     for (std::size_t metric = 0; metric < first.size(); ++metric) {
