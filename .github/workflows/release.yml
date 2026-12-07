@@ -121,15 +121,20 @@ jobs:
           submodules: recursive
 
       - name: Pre-Release Build & CTest Gate (MSVC)
+        shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           cmake -S . -B build-verify `
             -DFINCORE_BUILD_TESTING=ON `
             -DFINCORE_BUILD_IMPLOT=ON `
             -DFINCORE_ENABLE_STRICT_WARNINGS=ON `
             -DFINCORE_WARNINGS_AS_ERRORS=ON `
             -DFINCORE_DATAFRAME_SOURCE_DIR="${{ github.workspace }}/third_party/DataFrame"
+          if ($LASTEXITCODE -ne 0) { throw "Pre-release configure failed with $LASTEXITCODE" }
           cmake --build build-verify --config Release --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw "Pre-release build failed with $LASTEXITCODE" }
           ctest --test-dir build-verify -C Release --output-on-failure -j 4
+          if ($LASTEXITCODE -ne 0) { throw "Pre-release tests failed with $LASTEXITCODE" }
 
       - name: Stage & Verify Relocatable Windows SDK Archive
         shell: pwsh
@@ -145,8 +150,11 @@ jobs:
           cmake -S third_party/DataFrame -B build-df `
             -DCMAKE_INSTALL_PREFIX="$stageDir" `
             -DHMDF_TESTING=OFF -DHMDF_EXAMPLES=OFF -DHMDF_BENCHMARKS=OFF
+          if ($LASTEXITCODE -ne 0) { throw "DataFrame configure failed with $LASTEXITCODE" }
           cmake --build build-df --config Release --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw "DataFrame build failed with $LASTEXITCODE" }
           cmake --install build-df --prefix "$stageDir" --config Release
+          if ($LASTEXITCODE -ne 0) { throw "DataFrame install failed with $LASTEXITCODE" }
 
           cmake -S . -B build-sdk `
             -DCMAKE_PREFIX_PATH="$stageDir" `
@@ -156,9 +164,13 @@ jobs:
             -DFINCORE_BUILD_IMPLOT=ON `
             -DFINCORE_ENABLE_STRICT_WARNINGS=ON `
             -DFINCORE_WARNINGS_AS_ERRORS=ON
+          if ($LASTEXITCODE -ne 0) { throw "SDK configure failed with $LASTEXITCODE" }
           cmake --build build-sdk --config Release --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw "SDK build failed with $LASTEXITCODE" }
           cmake --install build-sdk --prefix "$stageDir" --component fincore --config Release
+          if ($LASTEXITCODE -ne 0) { throw "SDK install failed with $LASTEXITCODE" }
           cmake --install build-sdk --prefix "$stageDir" --component implot --config Release
+          if ($LASTEXITCODE -ne 0) { throw "ImPlot install failed with $LASTEXITCODE" }
           Copy-Item CHANGELOG.md, README_zh.md -Destination (Join-Path $stageDir "share\doc\fincore")
 
           Move-Item -Path $stageDir -Destination $relocatedDir
@@ -166,7 +178,9 @@ jobs:
           cmake -S tests/consumer/headless -B "$consumerBuild" `
             -DCMAKE_PREFIX_PATH="$relocatedDir" `
             -DEXPECTED_PACKAGE_PREFIX="$relocatedDir"
+          if ($LASTEXITCODE -ne 0) { throw "Consumer configure failed with $LASTEXITCODE" }
           cmake --build "$consumerBuild" --config Release --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw "Consumer build failed with $LASTEXITCODE" }
           $exe = Get-ChildItem -Path $consumerBuild -Filter "fincore_headless_consumer.exe" -Recurse | Select-Object -First 1
           if (-not $exe) { throw "fincore_headless_consumer.exe not found" }
           & $exe.FullName

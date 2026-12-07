@@ -174,7 +174,7 @@ TEST(ExtensionDiscoveryTest, LoadRejectsMalformedManifestsAndValues) {
     static_cast<void>(ext::load_extension(invalid));
   });
 
-  for (const std::string& value :
+  for (const char* value :
        {"libplugin", "lib:", ":make", "a:b:c", "a b:c", "a:\tb"}) {
     auto invalid = valid;
     invalid.value = value;
