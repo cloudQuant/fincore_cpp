@@ -59,9 +59,11 @@ jobs:
 
       - name: Python Toolchain Unit Tests
         run: |
+          git init ../fincore
+          git -C ../fincore fetch --depth=1 https://github.com/cloudQuant/fincore.git 3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb
           python3 -m venv .ci-venv
-          .ci-venv/bin/pip install --upgrade pip numpy pandas scipy
-          .ci-venv/bin/python -m unittest discover -s tools/tests -v
+          .ci-venv/bin/pip install --upgrade pip numpy pandas scipy pytest
+          .ci-venv/bin/python -m pytest tools/tests -v
 
       - name: Verify Relocatable Installed CMake Package
         run: >
