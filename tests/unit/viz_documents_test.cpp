@@ -6,12 +6,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -431,4 +433,49 @@ TEST(VizDocumentsSecurity, EscapesHeatmapBoundaryColorStopsInSvgAndHtml) {
     const std::string html = doc.to_html();
     EXPECT_EQ(html.find("<script>alert(1)</script>"), std::string::npos);
     EXPECT_EQ(html.find(" onload=\"evil()"), std::string::npos);
+}
+
+TEST(VizDocumentsConcurrency, ConcurrentConstShowAndLastShowStatusAreRaceFree) {
+    const auto chart = fincore::build_returns_chart(returns_frame());
+    fincore::bokeh_backend mutable_bokeh;
+    const auto bokeh_doc = mutable_bokeh.plot_returns(chart);
+    const fincore::bokeh_backend bokeh = mutable_bokeh;
+
+    fincore::plotly_backend mutable_plotly;
+    static_cast<void>(mutable_plotly.plot_returns(chart));
+    const fincore::plotly_backend plotly = mutable_plotly;
+
+    std::atomic<bool> start{false};
+    std::atomic<std::size_t> invalid_observations{0U};
+    std::vector<std::thread> workers;
+    workers.reserve(8U);
+    for (std::size_t tid = 0U; tid < 8U; ++tid) {
+        workers.emplace_back([&, tid]() {
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            for (std::size_t iter = 0U; iter < 2000U; ++iter) {
+                if ((tid + iter) % 2U == 0U) {
+                    if (bokeh.show(bokeh_doc) || plotly.show()) {
+                        invalid_observations.fetch_add(
+                            1U, std::memory_order_relaxed);
+                    }
+                } else {
+                    if (bokeh.last_show_status() != "NOT_RUN_INTERACTIVE" ||
+                        plotly.last_show_status() !=
+                            fincore::NOT_RUN_INTERACTIVE) {
+                        invalid_observations.fetch_add(
+                            1U, std::memory_order_relaxed);
+                    }
+                }
+            }
+        });
+    }
+    start.store(true, std::memory_order_release);
+    for (auto& worker : workers) {
+        worker.join();
+    }
+    EXPECT_EQ(invalid_observations.load(), 0U);
+    EXPECT_EQ(bokeh.last_show_status(), "NOT_RUN_INTERACTIVE");
+    EXPECT_EQ(plotly.last_show_status(), fincore::NOT_RUN_INTERACTIVE);
 }

@@ -1036,7 +1036,7 @@ bokeh_document bokeh_backend::plot_monthly_heatmap(
 
 bool bokeh_backend::show(const bokeh_document& document) const {
     static_cast<void>(document);
-    last_show_status_ = "NOT_RUN_INTERACTIVE";
+    last_show_status_.code.store(1U, std::memory_order_release);
     return false;
 }
 

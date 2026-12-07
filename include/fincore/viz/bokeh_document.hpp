@@ -2,7 +2,9 @@
 
 #include <fincore/viz/chart_data.hpp>
 
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <string_view>
@@ -159,10 +161,46 @@ class bokeh_backend {
     void save_html(const bokeh_document& document,
                    const std::string& path) const;
     std::string_view last_show_status() const noexcept {
-        return last_show_status_;
+        return decode_show_status(
+            last_show_status_.code.load(std::memory_order_acquire));
     }
 
   private:
+    struct atomic_show_status {
+        std::atomic<std::uint8_t> code{0U};
+
+        constexpr atomic_show_status() noexcept = default;
+        atomic_show_status(const atomic_show_status& other) noexcept
+            : code(other.code.load(std::memory_order_relaxed)) {}
+        atomic_show_status& operator=(
+            const atomic_show_status& other) noexcept {
+            if (this != &other) {
+                code.store(other.code.load(std::memory_order_relaxed),
+                           std::memory_order_relaxed);
+            }
+            return *this;
+        }
+        atomic_show_status(atomic_show_status&& other) noexcept
+            : code(other.code.load(std::memory_order_relaxed)) {}
+        atomic_show_status& operator=(atomic_show_status&& other) noexcept {
+            if (this != &other) {
+                code.store(other.code.load(std::memory_order_relaxed),
+                           std::memory_order_relaxed);
+            }
+            return *this;
+        }
+    };
+
+    static constexpr std::string_view decode_show_status(
+        const std::uint8_t code) noexcept {
+        switch (code) {
+            case 0U:
+            case 1U:
+            default:
+                return "NOT_RUN_INTERACTIVE";
+        }
+    }
+
     std::string theme_;
     int height_;
     int width_;
@@ -170,7 +208,7 @@ class bokeh_backend {
     std::string background_fill_color_;
     std::string grid_line_color_;
     std::string text_color_;
-    mutable std::string_view last_show_status_ = "NOT_RUN_INTERACTIVE";
+    mutable atomic_show_status last_show_status_{};
 };
 
 }  // namespace fincore

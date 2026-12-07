@@ -1174,7 +1174,7 @@ void plotly_backend::save_image(const std::string& path) const {
 
 bool plotly_backend::show() const {
     static_cast<void>(figure());
-    last_show_status_ = NOT_RUN_INTERACTIVE;
+    last_show_status_.code.store(1U, std::memory_order_release);
     return false;
 }
 
