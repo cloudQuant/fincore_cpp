@@ -1,6 +1,6 @@
 # Quick Start
 
-Once `DataFrame` and `fincore_cpp` are installed into `$PREFIX` (see [Installation & CMake Packaging](installation.md)), any C++23 project can link `fincore::fincore` via `find_package(fincore 0.1 CONFIG REQUIRED)`.
+Once `DataFrame` and `fincore_cpp` are installed into `$PREFIX` (see [Installation & CMake Packaging](installation.md)), any C++23 project can link `fincore::fincore` via `find_package(fincore 0.5 CONFIG REQUIRED)`.
 
 ## 1. Downstream `CMakeLists.txt`
 
@@ -8,7 +8,7 @@ Once `DataFrame` and `fincore_cpp` are installed into `$PREFIX` (see [Installati
 cmake_minimum_required(VERSION 3.25)
 project(quant_app LANGUAGES CXX)
 
-find_package(fincore 0.1 CONFIG REQUIRED COMPONENTS core OPTIONAL_COMPONENTS implot)
+find_package(fincore 0.5 CONFIG REQUIRED COMPONENTS core OPTIONAL_COMPONENTS implot)
 
 add_executable(quant_app main.cpp)
 target_link_libraries(quant_app PRIVATE fincore::fincore)

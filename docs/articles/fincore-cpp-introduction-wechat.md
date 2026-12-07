@@ -124,7 +124,7 @@ macOS、Linux 同样采用 CMake 构建，但应使用满足项目要求的工�
 cmake_minimum_required(VERSION 3.25)
 project(fincore_demo LANGUAGES CXX)
 
-find_package(fincore 0.1 CONFIG REQUIRED COMPONENTS core)
+find_package(fincore 0.5 CONFIG REQUIRED COMPONENTS core)
 add_executable(fincore_demo main.cpp)
 target_link_libraries(fincore_demo PRIVATE fincore::fincore)
 ```

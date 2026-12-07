@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(fincore VERSION 0.1.0 LANGUAGES CXX)
+project(fincore VERSION 0.5.2 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 

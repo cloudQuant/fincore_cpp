@@ -31,5 +31,5 @@
 
 ## Version & Error Headers
 
-- **`<fincore/version.hpp>`**: `version_string` (`"0.1.0"`), `pinned_version_string` (`"0.5.2"`), `pinned_oracle_commit` (`"3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb"`), and `fincore::version()`.
+- **`<fincore/version.hpp>`**: `version_string` (`"0.5.2"`), `pinned_version_string` (`"0.5.2"`), `pinned_oracle_commit` (`"3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb"`), and `fincore::version()`.
 - **`<fincore/errors.hpp>`**: `fincore_error`, `error_info`, factory helpers (`validation_error`, `insufficient_data_error`, `data_alignment_error`, `numerical_error`, `input_contract_error`, `numerical_convergence_error`), and `handle_numerical_error`.

@@ -13,7 +13,7 @@
 | `fincore.errors.FincoreError` hierarchy | `fincore::fincore_error` | Single `std::runtime_error` subclass carrying structured `error_info` (`category`, `code`, `message`, `fields`, `report`). |
 | `fincore.report.portfolio.compute.build_portfolio_report` | `fincore::build_portfolio_report` | Emits immutable `fincore::report_document` (`schema_version == 2`). |
 | `write_html` / `write_xlsx` / `write_pdf` | `render_html` / `render_xlsx` / `write_pdf` | Offline renderers with deterministic SHA-256 `artifact_bundle` support. |
-| `fincore.__version__` (`"0.5.2"`) | `fincore::version()` (`"0.5.2"`) | Native CMake package ABI version is exposed separately as `fincore::version_string` (`"0.1.0"`). |
+| `fincore.__version__` (`"0.5.2"`) | `fincore::version()` / `fincore::version_string` (`"0.5.2"`) | Native CMake package version (`0.5.2`) and pinned Python oracle identity are aligned 1-to-1. |
 
 ## Module-to-Header Reference
 

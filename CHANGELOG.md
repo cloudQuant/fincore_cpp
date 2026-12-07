@@ -2,11 +2,11 @@
 
 All notable changes to `fincore_cpp` are documented in this file.
 
-The project uses [Semantic Versioning](https://semver.org/) for its native C++23 CMake package ABI (`0.1.0`) while tracking its pinned upstream Python oracle parity version (`fincore v0.5.2` @ `3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb`) via `fincore::version()` and `fincore::pinned_version_string`.
+The project uses [Semantic Versioning](https://semver.org/) and aligns its native C++23 CMake package & ABI version (`0.5.2`, `fincore::version_string`) 1-to-1 with its pinned upstream Python oracle release (`fincore v0.5.2` @ `3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb`, `fincore::version()`).
 
-## [0.1.0] - 2026-12-07
+## [0.5.2] - 2026-12-07
 
-First official C++23 native release of `fincore_cpp`, aligned 1-to-1 with upstream Python **`fincore v0.5.2`** across all 10 analytical domains (`273` canonical operation descriptors, `117` public headers, `122` modular translation units).
+Official `v0.5.2` C++23 native release of `fincore_cpp`, aligned 1-to-1 in version, domain architecture, and numerical parity with upstream Python **`fincore v0.5.2`** across all 10 analytical domains (`273` canonical operation descriptors, `117` public headers, `122` modular translation units).
 
 ### Added
 

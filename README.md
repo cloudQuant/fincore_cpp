@@ -1,6 +1,6 @@
 # fincore_cpp | C++23 Quantitative Performance, Risk & Factor Analytics
 
-**Version:** `0.1.0` · **Oracle Parity:** `fincore v0.5.2` (`3a47321`) · **Standard:** `C++23` · **Build:** `CMake 3.25+` · **License:** [MIT](LICENSE)
+**Version:** `0.5.2` · **Oracle Parity:** `fincore v0.5.2` (`3a47321`) · **Standard:** `C++23` · **Build:** `CMake 3.25+` · **License:** [MIT](LICENSE)
 
 [Online Documentation](https://cloudquant.github.io/fincore_cpp/) · [中文文档](README_zh.md) · [Native Usage & Packaging](docs/guides/native-usage.md) · [Benchmarks](benchmarks/README.md) · [Changelog](CHANGELOG.md)
 
@@ -152,7 +152,7 @@ cmake_minimum_required(VERSION 3.25)
 project(fincore_demo LANGUAGES CXX)
 
 # Request 'core' (headless) and optionally 'implot'
-find_package(fincore 0.1 CONFIG REQUIRED COMPONENTS core OPTIONAL_COMPONENTS implot)
+find_package(fincore 0.5 CONFIG REQUIRED COMPONENTS core OPTIONAL_COMPONENTS implot)
 
 add_executable(fincore_demo main.cpp)
 target_link_libraries(fincore_demo PRIVATE fincore::fincore)
@@ -228,7 +228,7 @@ cmake --build build-demo -j 4
 
 `fincore_cpp` maintains explicit, independent version domains (defined in `<fincore/version.hpp>` and domain model headers):
 
-- **Native C++ Package / ABI Version (`0.1.0`)**: `fincore::version_string` (`0.1.0`), matched by `find_package(fincore 0.1 CONFIG REQUIRED)`.
+- **Native C++ Package / ABI Version (`0.5.2`)**: `fincore::version_string` (`"0.5.2"`), unified with the corresponding Python `fincore` release line and matched by `find_package(fincore 0.5 CONFIG REQUIRED)`.
 - **Pinned Python Oracle Parity (`0.5.2`)**: `fincore::version()` and `fincore::pinned_version_string` (`"0.5.2"`), anchored to `cloudQuant/fincore` commit `3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb`.
 - **Serialization & Artifact Schemas**: `report_document_schema_version = 2`, `artifact_bundle` manifest `schema_version = 2`, `runtime_result_schema_version = 1`, `factor_analysis_fingerprint_version = 2`.
 

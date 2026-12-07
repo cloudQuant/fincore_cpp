@@ -39,7 +39,7 @@ Building the interactive desktop demo additionally requires `FINCORE_BUILD_IMPLO
 cmake_minimum_required(VERSION 3.25)
 project(consumer LANGUAGES CXX)
 
-find_package(fincore 0.1 CONFIG REQUIRED COMPONENTS core OPTIONAL_COMPONENTS implot)
+find_package(fincore 0.5 CONFIG REQUIRED COMPONENTS core OPTIONAL_COMPONENTS implot)
 
 add_executable(consumer main.cpp)
 target_link_libraries(consumer PRIVATE fincore::fincore)
@@ -66,7 +66,7 @@ C++ ABI compatibility across mismatched compilers or standard libraries is not g
 - **Factor Pipeline**: Factor workflows follow `prepare_*` (or `materialize_pit_factor` → `prepare_pit_factor_data`) → `analyze_factor` → `build_factor_report` / chart projection; renderers consume pre-computed models without repeating analytical work. Full-universe `group_snapshots` remain distinct from per-subgroup `grouped_results`.
 - **Runtime Catalog**: `builtin_catalog()` registers 48 canonical source operation IDs out of the 273 descriptors in `all_operations()`. `plan` is an ordered flat request list. `session` caches deterministic operations only, owns inputs/outputs, and rejects execution after `close()`.
 - **Reports & Offline Assets**: Shared report schema v2 includes units, legends, and offline asset text. `report_html_options.language` accepts `"en"` or `"zh"`, localizing standard section/metric labels while preserving caller text and numeric values. The offline `echarts` backend embeds Apache ECharts 5.5.0 (`sha256: 42f8329d989b6f6539dd2b15bbdf0d82025762ac112fbb60dc57b27d7bcf3946`), while `inline_svg` renders dependency-free inline SVG charts.
-- **Independent Version Domains**: Native CMake package ABI version (`0.1.0`), pinned Python oracle version (`0.5.2`), runtime result JSON envelope (`schema_version = 1`), report document (`schema_version = 2`), factor fingerprint (`version = 2`), and artifact bundle manifest (`schema_version = 2`) are distinct version domains. Artifact bundle writers compute actual byte lengths and SHA-256 digests, reject unsafe or pre-existing paths, and clean up partial outputs on failure.
+- **Independent Version Domains**: Native CMake package ABI version (`0.5.2`, unified with pinned Python oracle `0.5.2`), runtime result JSON envelope (`schema_version = 1`), report document (`schema_version = 2`), factor fingerprint (`version = 2`), and artifact bundle manifest (`schema_version = 2`) are distinct version domains. Artifact bundle writers compute actual byte lengths and SHA-256 digests, reject unsafe or pre-existing paths, and clean up partial outputs on failure.
 
 ## Validation and migration boundaries
 

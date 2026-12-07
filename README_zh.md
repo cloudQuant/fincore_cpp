@@ -1,6 +1,6 @@
 # fincore_cpp | C++23 原生量化绩效、风险与多因子研究引擎
 
-**当前版本：** `0.1.0` · **跨语言对齐基线：** `fincore v0.5.2` (`3a47321`) · **语言标准：** `C++23` · **构建工具：** `CMake 3.25+` · **开源协议：** [MIT](LICENSE)
+**当前版本：** `0.5.2` · **跨语言对齐基线：** `fincore v0.5.2` (`3a47321`) · **语言标准：** `C++23` · **构建工具：** `CMake 3.25+` · **开源协议：** [MIT](LICENSE)
 
 [在线文档](https://cloudquant.github.io/fincore_cpp/) · [English README](README.md) · [架构与性能深度介绍](docs/articles/fincore-cpp-introduction-wechat.md) · [原生接入与打包指南](docs/guides/native-usage.md) · [性能基准](benchmarks/README.md) · [更新日志](CHANGELOG.md)
 
@@ -107,7 +107,7 @@ cmake --install build-pkg --prefix "$PREFIX" --component implot
 cmake_minimum_required(VERSION 3.25)
 project(fincore_demo LANGUAGES CXX)
 
-find_package(fincore 0.1 CONFIG REQUIRED COMPONENTS core)
+find_package(fincore 0.5 CONFIG REQUIRED COMPONENTS core)
 add_executable(fincore_demo main.cpp)
 target_link_libraries(fincore_demo PRIVATE fincore::fincore)
 ```

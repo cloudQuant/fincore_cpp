@@ -27,7 +27,7 @@
 
 | Version Constant | Header | Current Value | Scope |
 | --- | --- | --- | --- |
-| `fincore::version_string` | `<fincore/version.hpp>` | `"0.1.0"` | Native C++23 CMake package & ABI version (`find_package(fincore 0.1)`). |
+| `fincore::version_string` | `<fincore/version.hpp>` | `"0.5.2"` | Native C++23 CMake package & ABI version (`find_package(fincore 0.5)`), aligned with `fincore v0.5.2`. |
 | `fincore::version()` / `pinned_version_string` | `<fincore/version.hpp>` | `"0.5.2"` | Pinned upstream Python `fincore` oracle release (`3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb`). |
 | `report_document_schema_version` | `<fincore/report/models.hpp>` | `2` | Portable report document model (`sections`, `metrics`, `tables`, `series`, `units`). |
 | `factor_analysis_fingerprint_version` | `<fincore/factor/analysis.hpp>` | `2` | Deterministic SHA-256 `result_fingerprint` on `factor_analysis_model`. |

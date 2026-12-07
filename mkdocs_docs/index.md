@@ -1,6 +1,6 @@
 # fincore_cpp — C++23 Quantitative Performance, Risk & Factor Analytics
 
-**fincore_cpp** (`v0.1.0`) is the native **C++23** implementation of [**fincore v0.5.2**](https://github.com/cloudQuant/fincore) (`3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb`), built on [`DataFrame`](https://github.com/cloudQuant/DataFrame) (`hmdf::StdDataFrame<std::int64_t>`). It brings institutional-grade return/drawdown analytics, multi-period attribution, GARCH/EVT tail-risk modeling, Active-Set QP & Spinu CCD portfolio optimization, causal Point-in-Time (`PIT`) cross-sectional factor research, and offline HTML/XLSX/PDF reporting directly to C++23 applications with **zero Python runtime dependency**.
+**fincore_cpp** (`v0.5.2`) is the native **C++23** implementation of [**fincore v0.5.2**](https://github.com/cloudQuant/fincore) (`3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb`), built on [`DataFrame`](https://github.com/cloudQuant/DataFrame) (`hmdf::StdDataFrame<std::int64_t>`). It brings institutional-grade return/drawdown analytics, multi-period attribution, GARCH/EVT tail-risk modeling, Active-Set QP & Spinu CCD portfolio optimization, causal Point-in-Time (`PIT`) cross-sectional factor research, and offline HTML/XLSX/PDF reporting directly to C++23 applications with **zero Python runtime dependency**.
 
 ```cpp
 #include <fincore/calendar.hpp>

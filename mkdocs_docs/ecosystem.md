@@ -16,4 +16,4 @@
 ## Choosing Between Python `fincore` and C++23 `fincore_cpp`
 
 - Choose **Python `fincore` (`pip install fincore`)** when your research pipeline lives in Jupyter, pandas, NumPy, or Python `backtrader`, and sub-second pure-Python `v0.5.2` vectorized analytics fit your iteration loop.
-- Choose **C++23 `fincore_cpp` (`find_package(fincore 0.1 CONFIG REQUIRED)`)** when embedding portfolio/risk/factor analytics directly inside a C++23 backtester, risk server, or desktop workstation, or when evaluating thousands of equities and rolling/attribution sweeps at native memory bandwidth without a Python interpreter.
+- Choose **C++23 `fincore_cpp` (`find_package(fincore 0.5 CONFIG REQUIRED)`)** when embedding portfolio/risk/factor analytics directly inside a C++23 backtester, risk server, or desktop workstation, or when evaluating thousands of equities and rolling/attribution sweeps at native memory bandwidth without a Python interpreter.

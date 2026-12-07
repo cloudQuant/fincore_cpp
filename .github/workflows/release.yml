@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Existing Git tag (e.g. v0.1.0) to build and package"
+        description: "Existing Git tag (e.g. v0.5.2) to build and package"
         required: true
         type: string
 

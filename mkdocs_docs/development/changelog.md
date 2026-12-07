@@ -1,8 +1,8 @@
 # Changelog & Release Notes
 
-`fincore_cpp` uses Semantic Versioning for its native C++23 CMake package ABI (`0.1.0`) while exposing its pinned upstream Python oracle parity version (`fincore v0.5.2` @ `3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb`) via `fincore::version()`.
+`fincore_cpp` uses Semantic Versioning and aligns its native C++23 CMake package & ABI version (`0.5.2`, `fincore::version_string`) 1-to-1 with its pinned upstream Python oracle release (`fincore v0.5.2` @ `3a47321e76ab07f353d42fef8aa7f4b7a2ae53fb`, `fincore::version()`).
 
-## `v0.1.0` (`2026-12-07`) — Initial Official C++23 Release (`fincore v0.5.2` Parity)
+## `v0.5.2` (`2026-12-07`) — Official C++23 Release Aligned with `fincore v0.5.2`
 
 ### Release Summary
 
