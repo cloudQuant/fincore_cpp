@@ -794,23 +794,25 @@ std::map<std::string, double> perf_stats(
 
 distribution_stats calc_distribution_stats(
     const std::span<const double> values) {
+    if (values.empty() ||
+        std::any_of(values.begin(), values.end(),
+                    [](const double value) { return std::isnan(value); })) {
+        return {nan, nan, nan, nan, nan, nan, nan, nan};
+    }
     std::vector<double> sorted(values.begin(), values.end());
     std::sort(sorted.begin(), sorted.end());
     double total = 0.0;
     for (const double value : sorted) {
         total += value;
     }
-    const double mean =
-        sorted.empty() ? nan : total / static_cast<double>(sorted.size());
+    const double mean = total / static_cast<double>(sorted.size());
     double squared_total = 0.0;
     for (const double value : sorted) {
         const double deviation = value - mean;
         squared_total += deviation * deviation;
     }
     const double standard_deviation =
-        sorted.empty()
-            ? nan
-            : std::sqrt(squared_total / static_cast<double>(sorted.size()));
+        std::sqrt(squared_total / static_cast<double>(sorted.size()));
     const double p25 = linear_percentile(sorted, 25.0);
     const double p75 = linear_percentile(sorted, 75.0);
     return {mean,

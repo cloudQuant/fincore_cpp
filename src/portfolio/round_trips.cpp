@@ -443,17 +443,21 @@ constexpr double rt_nan = std::numeric_limits<double>::quiet_NaN();
 constexpr double nanoseconds_per_day_double = 86'400'000'000'000.0;
 
 double rt_mean(const std::vector<double>& values) {
-    if (values.empty()) {
-        return rt_nan;
-    }
     double total = 0.0;
+    std::size_t valid_count = 0U;
     for (const double value : values) {
-        total += value;
+        if (!std::isnan(value)) {
+            total += value;
+            ++valid_count;
+        }
     }
-    return total / static_cast<double>(values.size());
+    return valid_count == 0U
+               ? rt_nan
+               : total / static_cast<double>(valid_count);
 }
 
 double rt_median(std::vector<double> values) {
+    std::erase_if(values, [](const double value) { return std::isnan(value); });
     if (values.empty()) {
         return rt_nan;
     }
@@ -472,7 +476,9 @@ double rt_median(std::vector<double> values) {
 double rt_sum(const std::vector<double>& values) {
     double total = 0.0;
     for (const double value : values) {
-        total += value;
+        if (!std::isnan(value)) {
+            total += value;
+        }
     }
     return total;
 }
@@ -506,6 +512,9 @@ std::vector<double> pnl_stats(const std::vector<double>& values,
     double maximum = rt_nan;
     double minimum = rt_nan;
     for (const double value : values) {
+        if (std::isnan(value)) {
+            continue;
+        }
         maximum = std::isnan(maximum) ? value : std::max(maximum, value);
         minimum = std::isnan(minimum) ? value : std::min(minimum, value);
     }
@@ -517,10 +526,15 @@ std::vector<double> pnl_stats(const std::vector<double>& values,
 std::vector<double> summary_stats(const std::vector<double>& values,
                                  const std::vector<double>& durations) {
     static_cast<void>(durations);
+    double non_nan_count = 0.0;
     double winners = 0.0;
     double losers = 0.0;
     double even = 0.0;
     for (const double value : values) {
+        if (std::isnan(value)) {
+            continue;
+        }
+        ++non_nan_count;
         if (value > 0.0) {
             ++winners;
         } else if (value < 0.0) {
@@ -529,25 +543,30 @@ std::vector<double> summary_stats(const std::vector<double>& values,
             ++even;
         }
     }
-    const double count = static_cast<double>(values.size());
-    return {count, count > 0.0 ? winners / count : rt_nan, winners, losers,
-            even};
+    const double row_count = static_cast<double>(values.size());
+    return {non_nan_count, row_count > 0.0 ? winners / row_count : rt_nan,
+            winners, losers, even};
 }
 
 std::vector<double> duration_stats(const std::vector<double>& values,
                                    const std::vector<double>& durations) {
     static_cast<void>(values);
     double sum = 0.0;
+    std::size_t valid_count = 0U;
     double maximum = rt_nan;
     double minimum = rt_nan;
     for (const double value : durations) {
+        if (std::isnan(value)) {
+            continue;
+        }
         sum += value;
+        ++valid_count;
         maximum = std::isnan(maximum) ? value : std::max(maximum, value);
         minimum = std::isnan(minimum) ? value : std::min(minimum, value);
     }
-    const double average = durations.empty()
+    const double average = valid_count == 0U
                                ? rt_nan
-                               : sum / static_cast<double>(durations.size());
+                               : sum / static_cast<double>(valid_count);
     return {average, rt_median(durations), maximum, minimum};
 }
 
@@ -559,6 +578,9 @@ std::vector<double> return_stats(const std::vector<double>& values,
     double maximum = rt_nan;
     double minimum = rt_nan;
     for (const double value : values) {
+        if (std::isnan(value)) {
+            continue;
+        }
         maximum = std::isnan(maximum) ? value : std::max(maximum, value);
         minimum = std::isnan(minimum) ? value : std::min(minimum, value);
     }

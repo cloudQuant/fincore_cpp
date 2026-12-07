@@ -556,4 +556,41 @@ TEST(PerfStats, FusedBootstrapKernelMatchesScalarPerfStatsIncludingNonFinite) {
     }
 }
 
+TEST(PerfStats, CalcDistributionStatsPropagatesNanWithoutSortUb) {
+    const double qnan = std::numeric_limits<double>::quiet_NaN();
+    for (const auto& sample : std::vector<std::vector<double>>{
+             {qnan, 0.01, -0.02, 0.03},
+             {0.01, qnan, -0.02, 0.03, 0.05},
+             {0.01, -0.02, 0.03, qnan},
+             {qnan}}) {
+        const auto stats = fincore::calc_distribution_stats(sample);
+        EXPECT_TRUE(std::isnan(stats.mean));
+        EXPECT_TRUE(std::isnan(stats.median));
+        EXPECT_TRUE(std::isnan(stats.std));
+        EXPECT_TRUE(std::isnan(stats.p5));
+        EXPECT_TRUE(std::isnan(stats.p25));
+        EXPECT_TRUE(std::isnan(stats.p75));
+        EXPECT_TRUE(std::isnan(stats.p95));
+        EXPECT_TRUE(std::isnan(stats.iqr));
+    }
+
+    const auto all_non_negative =
+        fincore::make_series({1, 2, 3, 4}, "returns", {0.01, 0.02, 0.03, 0.01});
+    const auto boot = fincore::perf_stats_bootstrap(all_non_negative, 16U, 19U);
+    ASSERT_EQ(boot.size(), 13U);
+    // Calmar ratio and Omega ratio produce NaN on every all-positive draw;
+    // summary percentiles must propagate NaN matching Python np.percentile.
+    for (const auto& metric : boot) {
+        if (metric.name == "Calmar ratio" || metric.name == "Omega ratio") {
+            EXPECT_TRUE(std::isnan(metric.summary.mean));
+            EXPECT_TRUE(std::isnan(metric.summary.median));
+            EXPECT_TRUE(std::isnan(metric.summary.p5));
+            EXPECT_TRUE(std::isnan(metric.summary.p25));
+            EXPECT_TRUE(std::isnan(metric.summary.p75));
+            EXPECT_TRUE(std::isnan(metric.summary.p95));
+            EXPECT_TRUE(std::isnan(metric.summary.iqr));
+        }
+    }
+}
+
 }  // namespace

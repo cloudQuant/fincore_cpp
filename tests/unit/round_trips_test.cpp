@@ -587,4 +587,28 @@ TEST(RoundTrips, AggregatesLongShortStatistics) {
     EXPECT_NEAR(aggregate.long_trades[4], 0.1, 1e-15);
 }
 
+TEST(RoundTrips, GenRoundTripStatsSkipsNanInMedianAndSummaryWithoutSortUb) {
+    auto fixture = round_trip_stats_fixture();
+    fixture.get_column<double>("pnl")[1] = nan;
+    fixture.get_column<double>("rt_returns")[1] = nan;
+    fixture.get_column<double>("rt_returns")[3] = nan;
+
+    const auto stats = fincore::gen_round_trip_stats(fixture);
+    ASSERT_EQ(stats.pnl.values.size(), 3U);
+    // Remaining finite pnls: {100, 25, -10, 0, 60} -> sum=175, mean=35, non-NaN count=5
+    EXPECT_DOUBLE_EQ(stats.pnl.values[0][0], 175.0);
+    EXPECT_DOUBLE_EQ(stats.pnl.values[0][4], 35.0);
+    EXPECT_DOUBLE_EQ(stats.summary.values[0][0], 5.0);
+    EXPECT_DOUBLE_EQ(stats.summary.values[0][1], 3.0 / 6.0);
+    EXPECT_DOUBLE_EQ(stats.summary.values[0][2], 3.0);
+    EXPECT_DOUBLE_EQ(stats.summary.values[0][3], 1.0);
+    EXPECT_DOUBLE_EQ(stats.summary.values[0][4], 1.0);
+
+    // Remaining finite rt_returns: {0.1, 0.02, 0.0, 0.06} -> mean=0.045, median=0.04
+    EXPECT_NEAR(stats.returns.values[0][0], 0.045, 1.0e-15);
+    EXPECT_NEAR(stats.returns.values[0][3], 0.04, 1.0e-15);
+    // Short rt_returns: {nan, nan, 0.06} -> median=0.06
+    EXPECT_NEAR(stats.returns.values[1][3], 0.06, 1.0e-15);
+}
+
 }  // namespace
