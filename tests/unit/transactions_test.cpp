@@ -1358,6 +1358,41 @@ TEST(Transactions, DailyTransactionBarsMatchPythonOracle) {
     EXPECT_EQ(bars[3].symbol, "CCC");
     EXPECT_DOUBLE_EQ(bars[3].price, 17.0);
     EXPECT_DOUBLE_EQ(bars[3].volume, 45.0);
+
+    // Missing symbol columns and huge last_n_days throw input_error / saturate without UB.
+    const std::vector<fincore::trade_record> missing_sym_trades{
+        {fincore::utc_timestamp(2021, 1, 2), "MISSING", 10.0}};
+    EXPECT_THROW(static_cast<void>(fincore::get_low_liquidity_transactions(
+                     missing_sym_trades, price_panel, volume_panel)),
+                 fincore::input_error);
+
+    const auto huge_window = fincore::get_low_liquidity_transactions(
+        trades, price_panel, volume_panel, 500'000U);
+    EXPECT_EQ(huge_window.size(), 3U);
+
+    fincore::dataframe missing_price_panel;
+    missing_price_panel.load_index(liquidity_index());
+    missing_price_panel.load_column<double>("AAA", std::vector<double>(7, 10.0),
+                                            hmdf::nan_policy::dont_pad_with_nans);
+    auto two_asset_positions = wide_frame(
+        liquidity_index(), "AAA", std::vector<double>(7, 100.0), "BBB",
+        std::vector<double>(7, 50.0));
+    two_asset_positions.load_column<double>(
+        "cash", std::vector<double>(7, 1000.0),
+        hmdf::nan_policy::dont_pad_with_nans);
+    const auto full_volumes = wide_frame(
+        liquidity_index(), "AAA", std::vector<double>(7, 1000.0), "BBB",
+        std::vector<double>(7, 500.0));
+    EXPECT_THROW(static_cast<void>(fincore::days_to_liquidate_positions(
+                     two_asset_positions, missing_price_panel, full_volumes)),
+                 fincore::input_error);
+    const auto full_prices = wide_frame(
+        liquidity_index(), "AAA", std::vector<double>(7, 10.0), "BBB",
+        std::vector<double>(7, 20.0));
+    EXPECT_NO_THROW(static_cast<void>(
+        fincore::get_max_days_to_liquidate_by_ticker(
+            two_asset_positions, full_prices, full_volumes, 0.2, 1e6, 2U,
+            500'000U)));
 }
 
 }  // namespace

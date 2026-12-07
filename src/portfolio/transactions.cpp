@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <ranges>
@@ -516,6 +517,24 @@ namespace {
 
 constexpr long long nanoseconds_per_day = 86'400'000'000'000LL;
 
+timestamp safe_cutoff_timestamp(const timestamp newest,
+                                const std::size_t last_n_days) noexcept {
+    constexpr auto day_ns = static_cast<std::uint64_t>(nanoseconds_per_day);
+    const auto days_u64 = static_cast<std::uint64_t>(last_n_days);
+    if (days_u64 > std::numeric_limits<std::uint64_t>::max() / day_ns) {
+        return std::numeric_limits<timestamp>::min();
+    }
+    const std::uint64_t delta_ns = days_u64 * day_ns;
+    const auto min_ts =
+        static_cast<std::uint64_t>(std::numeric_limits<timestamp>::min());
+    const std::uint64_t newest_biased =
+        static_cast<std::uint64_t>(newest) - min_ts;
+    if (delta_ns >= newest_biased) {
+        return std::numeric_limits<timestamp>::min();
+    }
+    return static_cast<timestamp>((newest_biased - delta_ns) + min_ts);
+}
+
 void require_same_index(const dataframe& left, const dataframe& right) {
     if (left.get_index() != right.get_index()) {
         throw input_error{"liquidity inputs must share the same index"};
@@ -539,8 +558,8 @@ void validate_liquidity_parameters(const double max_bar_consumption,
 std::vector<double> rolling_mean_dollar_volume(
     const dataframe& prices, const dataframe& volumes,
     const std::string& symbol, const std::size_t window) {
-    const auto& price_values = prices.get_column<double>(symbol.c_str());
-    const auto& volume_values = volumes.get_column<double>(symbol.c_str());
+    const auto price_values = require_double_column(prices, symbol);
+    const auto volume_values = require_double_column(volumes, symbol);
     std::vector<double> result(price_values.size(), nan);
     for (std::size_t row = window; row < price_values.size(); ++row) {
         double total = 0.0;
@@ -657,8 +676,7 @@ std::vector<ticker_liquidity> get_max_days_to_liquidate_by_ticker(
     }
     std::vector<bool> keep(day_index.size(), true);
     if (last_n_days.has_value() && newest.has_value()) {
-        const long long cutoff =
-            *newest - static_cast<long long>(*last_n_days) * nanoseconds_per_day;
+        const timestamp cutoff = safe_cutoff_timestamp(*newest, *last_n_days);
         for (std::size_t row = 0; row < day_index.size(); ++row) {
             keep[row] = day_index[row] >= cutoff;
         }
@@ -725,9 +743,9 @@ std::vector<daily_txn_bar> daily_txns_with_bar_data(
             throw input_error{"every traded symbol must have price and volume columns"};
         }
         const double price =
-            prices.get_column<double>(key.first.c_str())[row->second];
+            require_double_column(prices, key.first)[row->second];
         const double volume =
-            volumes.get_column<double>(key.first.c_str())[row->second];
+            require_double_column(volumes, key.first)[row->second];
         result.push_back({key.second, key.first, amount, price, volume});
     }
     return result;
@@ -752,10 +770,10 @@ std::vector<transaction_liquidity> get_low_liquidity_transactions(
         static_cast<void>(amount);
         newest = newest.has_value() ? std::max(*newest, key.second) : key.second;
     }
-    const long long cutoff =
+    const timestamp cutoff =
         last_n_days.has_value()
-            ? *newest - static_cast<long long>(*last_n_days) * nanoseconds_per_day
-            : std::numeric_limits<long long>::min();
+            ? safe_cutoff_timestamp(*newest, *last_n_days)
+            : std::numeric_limits<timestamp>::min();
 
     std::map<timestamp, std::size_t> row_positions;
     for (std::size_t row = 0; row < prices.get_index().size(); ++row) {
@@ -776,12 +794,11 @@ std::vector<transaction_liquidity> get_low_liquidity_transactions(
         if (row == row_positions.end()) {
             throw input_error{"transaction dates must be present in the price index"};
         }
-        double volume = nan;
-        try {
-            volume = volumes.get_column<double>(key.first.c_str())[row->second];
-        } catch (const input_error&) {
+        if (!volumes.has_column(key.first.c_str())) {
             throw input_error{"every traded symbol must have a volume column"};
         }
+        const double volume =
+            require_double_column(volumes, key.first)[row->second];
         const double percent = amount / volume * 100.0;
         auto& entry = best[key.first];
         if (!entry.seen || percent > entry.percent) {

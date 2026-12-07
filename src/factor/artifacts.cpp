@@ -555,7 +555,7 @@ std::vector<qq_chart> build_ic_qq(const factor_ic_table& ic) {
                 static_cast<double>(index + 1U) /
                 static_cast<double>(values.size() + 1U);
             series.theoretical_quantiles.push_back(normal_ppf(probability));
-            const bool standardize = mean != 0.0 && scale != 1.0 && scale > 0.0;
+            const bool standardize = scale > 0.0;
             series.observed_quantiles.push_back(
                 standardize ? (values[index] - mean) / scale : values[index]);
         }

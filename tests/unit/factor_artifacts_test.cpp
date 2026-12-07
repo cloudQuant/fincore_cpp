@@ -108,6 +108,29 @@ TEST(FactorArtifacts, BuildsNormalQqScatterData) {
     EXPECT_NEAR(series.observed_quantiles[4], 1.4142135623730951, 1e-9);
     EXPECT_EQ(series.reference_slope, 1.0);
     EXPECT_EQ(charts[0].to_svg(), charts[0].to_svg());
+
+    // Zero-mean and unit-scale series must also standardize cleanly.
+    fincore::factor_ic_table zero_mean_ic;
+    zero_mean_ic.dates = {date(0), date(1), date(2), date(3), date(4)};
+    zero_mean_ic.labels = {"1D"};
+    zero_mean_ic.values = {-0.2, -0.1, 0.0, 0.1, 0.2};
+    const auto zero_mean_charts = fincore::build_ic_qq(zero_mean_ic);
+    ASSERT_EQ(zero_mean_charts.size(), 1U);
+    EXPECT_NEAR(zero_mean_charts[0].series[0].observed_quantiles[0],
+                -1.4142135623730951, 1e-9);
+    EXPECT_NEAR(zero_mean_charts[0].series[0].observed_quantiles[4],
+                1.4142135623730951, 1e-9);
+
+    fincore::factor_ic_table unit_scale_ic;
+    unit_scale_ic.dates = {date(0), date(1)};
+    unit_scale_ic.labels = {"1D"};
+    unit_scale_ic.values = {9.0, 11.0};
+    const auto unit_scale_charts = fincore::build_ic_qq(unit_scale_ic);
+    ASSERT_EQ(unit_scale_charts.size(), 1U);
+    EXPECT_NEAR(unit_scale_charts[0].series[0].observed_quantiles[0], -1.0,
+                1e-12);
+    EXPECT_NEAR(unit_scale_charts[0].series[0].observed_quantiles[1], 1.0,
+                1e-12);
 }
 
 TEST(FactorArtifacts, BuildsSpreadSeriesWithRollingMeanAndBand) {
