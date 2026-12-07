@@ -611,4 +611,42 @@ TEST(RoundTrips, GenRoundTripStatsSkipsNanInMedianAndSummaryWithoutSortUb) {
     EXPECT_NEAR(stats.returns.values[1][3], 0.06, 1.0e-15);
 }
 
+TEST(RoundTrips, StatsAndAggregationsThrowInputErrorOnMissingOrWrongTypedColumns) {
+    const auto base = round_trip_stats_fixture();
+    EXPECT_THROW(static_cast<void>(fincore::gen_round_trip_stats(
+                     base, "pnl", "rt_returns", "missing_long")),
+                 fincore::input_error);
+    EXPECT_THROW(static_cast<void>(fincore::gen_round_trip_stats(
+                     base, "pnl", "rt_returns", "pnl")),
+                 fincore::input_error);
+    EXPECT_THROW(static_cast<void>(fincore::gen_round_trip_stats(
+                     base, "pnl", "rt_returns", "long", "pnl")),
+                 fincore::input_error);
+    EXPECT_THROW(static_cast<void>(fincore::gen_round_trip_stats(
+                     base, "pnl", "rt_returns", "long", "symbol", "pnl")),
+                 fincore::input_error);
+    EXPECT_THROW(static_cast<void>(fincore::gen_round_trip_stats(
+                     base, "")),
+                 fincore::input_error);
+
+    fincore::dataframe missing_long;
+    missing_long.load_index(std::vector<fincore::timestamp>{1, 2});
+    missing_long.load_column<double>("pnl", {10.0, -5.0},
+                                     hmdf::nan_policy::dont_pad_with_nans);
+    const std::vector<fincore::round_trip_statistic> stats{
+        {"count", [](const std::span<const double> v) {
+             return static_cast<double>(v.size());
+         }}};
+    EXPECT_THROW(static_cast<void>(
+                     fincore::agg_all_long_short(missing_long, "pnl", stats)),
+                 fincore::input_error);
+
+    fincore::dataframe int_long = missing_long;
+    int_long.load_column<int>("long", {1, 0},
+                              hmdf::nan_policy::dont_pad_with_nans);
+    EXPECT_THROW(static_cast<void>(
+                     fincore::agg_all_long_short(int_long, "pnl", stats)),
+                 fincore::input_error);
+}
+
 }  // namespace

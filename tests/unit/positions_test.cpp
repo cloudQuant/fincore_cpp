@@ -539,4 +539,40 @@ TEST(Positions, VolumeExposuresMatchPythonOracleAndValidateVolumes) {
                  fincore::input_error);
 }
 
+TEST(Positions, ExposureFunctionsThrowInputErrorOnMissingOrWrongTypedPanelColumns) {
+    const auto positions = exposure_positions();
+
+    fincore::dataframe missing_ccc_factors;
+    missing_ccc_factors.load_index(exposure_index());
+    missing_ccc_factors.load_column<double>(
+        "AAA", {1.0, 1.1, 0.9, 1.2}, hmdf::nan_policy::dont_pad_with_nans);
+    missing_ccc_factors.load_column<double>(
+        "BBB", {0.5, 0.6, 0.4, 0.7}, hmdf::nan_policy::dont_pad_with_nans);
+    EXPECT_THROW(static_cast<void>(fincore::compute_style_factor_exposures(
+                     positions, missing_ccc_factors)),
+                 fincore::input_error);
+
+    const std::vector<fincore::sector_definition> definitions{
+        {101.0, "Basic Materials"}};
+    EXPECT_THROW(static_cast<void>(fincore::compute_sector_exposures(
+                     positions, missing_ccc_factors, definitions)),
+                 fincore::input_error);
+    EXPECT_THROW(static_cast<void>(fincore::compute_cap_exposures(
+                     positions, missing_ccc_factors)),
+                 fincore::input_error);
+
+    fincore::dataframe wrong_typed_ccc = missing_ccc_factors;
+    wrong_typed_ccc.load_column<int>("CCC", {101, 101, 101, 101},
+                                     hmdf::nan_policy::dont_pad_with_nans);
+    EXPECT_THROW(static_cast<void>(fincore::compute_style_factor_exposures(
+                     positions, wrong_typed_ccc)),
+                 fincore::input_error);
+    EXPECT_THROW(static_cast<void>(fincore::compute_sector_exposures(
+                     positions, wrong_typed_ccc, definitions)),
+                 fincore::input_error);
+    EXPECT_THROW(static_cast<void>(fincore::compute_cap_exposures(
+                     positions, wrong_typed_ccc)),
+                 fincore::input_error);
+}
+
 }  // namespace

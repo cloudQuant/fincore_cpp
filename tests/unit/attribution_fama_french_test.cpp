@@ -115,4 +115,45 @@ TEST(AttributionFamaFrench, CalculatesIdiosyncraticRiskWithOracleValues) {
         fincore::calculate_idiosyncratic_risk(returns, without_cma, 0.3)));
 }
 
+TEST(AttributionFamaFrench, PredictAndExposuresThrowInputErrorOnMissingOrWrongTypedColumns) {
+    const auto returns = return_frame_8();
+    const auto factors = factor_frame_8();
+    fincore::FamaFrenchModel model{"3factor", 0.0};
+    static_cast<void>(model.fit(returns, factors, "A"));
+
+    fincore::dataframe missing_hml;
+    missing_hml.load_index(
+        std::vector<fincore::timestamp>{factors.get_index()});
+    missing_hml.load_column<double>(
+        "MKT", std::vector<double>(factors.get_column<double>("MKT")),
+        hmdf::nan_policy::dont_pad_with_nans);
+    missing_hml.load_column<double>(
+        "SMB", std::vector<double>(factors.get_column<double>("SMB")),
+        hmdf::nan_policy::dont_pad_with_nans);
+    EXPECT_THROW(static_cast<void>(model.predict(missing_hml)),
+                 fincore::input_error);
+    EXPECT_THROW(static_cast<void>(model.get_factor_exposures(
+                     returns, missing_hml, std::nullopt, "A")),
+                 fincore::input_error);
+
+    fincore::dataframe wrong_type_hml = missing_hml;
+    wrong_type_hml.load_column<int>("HML", std::vector<int>(8, 1),
+                                    hmdf::nan_policy::dont_pad_with_nans);
+    EXPECT_THROW(static_cast<void>(model.predict(wrong_type_hml)),
+                 fincore::input_error);
+
+    // Short frame (N <= K) must still validate factor columns before returning NaNs.
+    fincore::dataframe short_returns;
+    short_returns.load_index(std::vector<fincore::timestamp>{1, 2});
+    short_returns.load_column<double>("A", {0.01, -0.01},
+                                      hmdf::nan_policy::dont_pad_with_nans);
+    fincore::dataframe short_bad_factors;
+    short_bad_factors.load_index(std::vector<fincore::timestamp>{1, 2});
+    short_bad_factors.load_column<double>("MKT", {0.01, -0.01},
+                                          hmdf::nan_policy::dont_pad_with_nans);
+    EXPECT_THROW(static_cast<void>(model.get_factor_exposures(
+                     short_returns, short_bad_factors, std::nullopt, "A")),
+                 fincore::input_error);
+}
+
 }  // namespace

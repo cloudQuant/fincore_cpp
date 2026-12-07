@@ -546,32 +546,35 @@ dataframe compute_style_factor_exposures(
     require_same_wide_index(positions, risk_factors);
     const auto assets = asset_column_names(positions, cash_name);
     const std::size_t rows = positions.get_index().size();
-    std::vector<const std::vector<double>*> pos_cols;
-    std::vector<const std::vector<double>*> fac_cols;
+    std::vector<std::span<const double>> pos_cols;
+    std::vector<std::span<const double>> fac_cols(assets.size());
+    std::vector<bool> has_fac(assets.size(), false);
     pos_cols.reserve(assets.size());
-    fac_cols.reserve(assets.size());
-    for (const auto& asset : assets) {
-        pos_cols.push_back(&positions.get_column<double>(asset.c_str()));
-        fac_cols.push_back(risk_factors.has_column(asset.c_str())
-                               ? &risk_factors.get_column<double>(asset.c_str())
-                               : nullptr);
+    for (std::size_t a = 0U; a < assets.size(); ++a) {
+        pos_cols.push_back(require_double_column(positions, assets[a]));
+        if (risk_factors.has_column(assets[a].c_str())) {
+            fac_cols[a] = require_double_column(risk_factors, assets[a]);
+            has_fac[a] = true;
+        }
     }
     std::vector<double> exposure(rows, 0.0);
     for (std::size_t row = 0; row < rows; ++row) {
         double numerator = 0.0;
         double gross = 0.0;
         for (std::size_t a = 0U; a < assets.size(); ++a) {
-            const double position = (*pos_cols[a])[row];
+            const double position = pos_cols[a][row];
             if (std::isnan(position)) {
                 continue;
             }
+            if (!has_fac[a]) {
+                throw input_error{
+                    "risk_factors is missing required double column: " +
+                    assets[a]};
+            }
             gross += std::fabs(position);
-            const auto& factor_values =
-                fac_cols[a] != nullptr
-                    ? *fac_cols[a]
-                    : risk_factors.get_column<double>(assets[a].c_str());
-            if (!std::isnan(factor_values[row])) {
-                numerator += position * factor_values[row];
+            const double factor_value = fac_cols[a][row];
+            if (!std::isnan(factor_value)) {
+                numerator += position * factor_value;
             }
         }
         if (gross != 0.0) {
@@ -592,6 +595,16 @@ exposure_bundle compute_panel_exposures(
     require_same_wide_index(positions, panel);
     const auto assets = asset_column_names(positions, cash_name);
     const std::size_t rows = positions.get_index().size();
+    std::vector<std::span<const double>> pos_cols;
+    std::vector<std::span<const double>> panel_cols;
+    if (!definitions.empty()) {
+        pos_cols.reserve(assets.size());
+        panel_cols.reserve(assets.size());
+        for (const auto& asset : assets) {
+            pos_cols.push_back(require_double_column(positions, asset));
+            panel_cols.push_back(require_double_column(panel, asset));
+        }
+    }
     auto total_long = positive_row_sums(positions, assets);
     auto total_short = negative_abs_row_sums(positions, assets);
     auto total_gross = abs_row_sums(positions, assets);
@@ -618,11 +631,9 @@ exposure_bundle compute_panel_exposures(
         std::vector<double> long_values(rows, 0.0);
         std::vector<double> short_values(rows, 0.0);
         std::vector<double> gross_values(rows, 0.0);
-        for (const auto& asset : assets) {
-            const auto& position_values =
-                positions.get_column<double>(asset.c_str());
-            const auto& panel_values =
-                panel.get_column<double>(asset.c_str());
+        for (std::size_t a = 0U; a < assets.size(); ++a) {
+            const auto position_values = pos_cols[a];
+            const auto panel_values = panel_cols[a];
             for (std::size_t row = 0; row < rows; ++row) {
                 const double position = position_values[row];
                 const double panel_value = panel_values[row];
@@ -714,12 +725,16 @@ exposure_bundle compute_volume_exposures(
     const auto shares_columns = shares_held.get_columns_info<double>();
     std::vector<std::string> columns;
     for (const auto& info : shares_columns) {
-        columns.emplace_back(std::get<0>(info).c_str());
+        if (std::get<2>(info) == typeid(double)) {
+            columns.emplace_back(std::get<0>(info).c_str());
+        }
     }
     const auto& index = shares_held.get_index();
     std::vector<std::string> volume_columns;
     for (const auto& info : volumes.get_columns_info<double>()) {
-        volume_columns.emplace_back(std::get<0>(info).c_str());
+        if (std::get<2>(info) == typeid(double)) {
+            volume_columns.emplace_back(std::get<0>(info).c_str());
+        }
     }
     std::vector<std::string> common;
     for (const auto& column : columns) {
@@ -729,11 +744,13 @@ exposure_bundle compute_volume_exposures(
         }
     }
     for (const auto& column : columns) {
-        const auto& share_values =
-            shares_held.get_column<double>(column.c_str());
+        const auto share_values = require_double_column(shares_held, column);
         const bool has_volume =
             std::find(volume_columns.begin(), volume_columns.end(), column) !=
             volume_columns.end();
+        const auto vol_values = has_volume
+                                    ? require_double_column(volumes, column)
+                                    : std::span<const double>{};
         for (std::size_t row = 0; row < share_values.size(); ++row) {
             if (std::isnan(share_values[row]) || share_values[row] == 0.0) {
                 continue;
@@ -741,21 +758,20 @@ exposure_bundle compute_volume_exposures(
             if (!has_volume) {
                 throw input_error{"active nonzero shares require matching finite positive volume observations"};
             }
-            const double volume =
-                volumes.get_column<double>(column.c_str())[row];
+            const double volume = vol_values[row];
             if (std::isnan(volume) || !(volume > 0.0)) {
                 throw input_error{"active nonzero shares require matching finite positive volume observations"};
             }
         }
     }
 
-    std::vector<const std::vector<double>*> share_cols;
-    std::vector<const std::vector<double>*> vol_cols;
+    std::vector<std::span<const double>> share_cols;
+    std::vector<std::span<const double>> vol_cols;
     share_cols.reserve(common.size());
     vol_cols.reserve(common.size());
     for (const auto& column : common) {
-        share_cols.push_back(&shares_held.get_column<double>(column.c_str()));
-        vol_cols.push_back(&volumes.get_column<double>(column.c_str()));
+        share_cols.push_back(require_double_column(shares_held, column));
+        vol_cols.push_back(require_double_column(volumes, column));
     }
     std::vector<double> long_values(index.size(), 0.0);
     std::vector<double> short_values(index.size(), 0.0);
@@ -771,8 +787,8 @@ exposure_bundle compute_volume_exposures(
         short_fraction.clear();
         gross_fraction.clear();
         for (std::size_t c = 0U; c < common.size(); ++c) {
-            const double share = (*share_cols[c])[row];
-            const double volume = (*vol_cols[c])[row];
+            const double share = share_cols[c][row];
+            const double volume = vol_cols[c][row];
             if (std::isnan(share) || share == 0.0 || std::isnan(volume) ||
                 volume == 0.0) {
                 continue;

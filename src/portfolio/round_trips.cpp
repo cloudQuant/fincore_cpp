@@ -596,6 +596,39 @@ struct rt_row_data {
     double group_span_days{0.0};
 };
 
+template <typename T>
+const std::vector<T>& require_typed_vector_column(
+    const dataframe& frame, const std::string_view raw_name,
+    const std::string_view type_label) {
+    if (raw_name.empty()) {
+        throw input_error{"round-trip column name must not be empty"};
+    }
+    if (raw_name.find('\0') != std::string_view::npos) {
+        throw input_error{"column name must not contain an embedded NUL"};
+    }
+    const std::string name{raw_name};
+    if (!frame.has_column(name.c_str())) {
+        throw input_error{"required " + std::string{type_label} +
+                          " column is absent: " + name};
+    }
+    const auto columns = frame.get_columns_info<T>();
+    const auto column = std::ranges::find_if(
+        columns, [&name](const auto& info) {
+            return std::get<0>(info) == name.c_str() &&
+                   std::get<2>(info) == typeid(T);
+        });
+    if (column == columns.end()) {
+        throw input_error{"required column is not a " +
+                          std::string{type_label} + " column: " + name};
+    }
+    const auto& values = frame.get_column<T>(name.c_str());
+    if (values.size() != frame.get_index().size()) {
+        throw input_error{
+            "round-trip columns must match the frame index length"};
+    }
+    return values;
+}
+
 }  // namespace
 
 round_trip_stats gen_round_trip_stats(
@@ -605,6 +638,11 @@ round_trip_stats gen_round_trip_stats(
     const std::string_view symbol_column_name,
     const std::string_view open_column_name,
     const std::string_view close_column_name) {
+    if (pnl_column_name.empty() || returns_column_name.empty() ||
+        long_column_name.empty() || symbol_column_name.empty() ||
+        open_column_name.empty() || close_column_name.empty()) {
+        throw input_error{"round-trip column name must not be empty"};
+    }
     if (pnl_column_name.find('\0') != std::string_view::npos ||
         returns_column_name.find('\0') != std::string_view::npos ||
         long_column_name.find('\0') != std::string_view::npos ||
@@ -620,17 +658,13 @@ round_trip_stats gen_round_trip_stats(
     const auto returns =
         require_double_column(round_trips, returns_column_name);
     const auto& longs =
-        round_trips.get_column<bool>(std::string{long_column_name}.c_str());
-    const auto& symbols = round_trips.get_column<std::string>(
-        std::string{symbol_column_name}.c_str());
-    const auto& opens = round_trips.get_column<timestamp>(
-        std::string{open_column_name}.c_str());
-    const auto& closes = round_trips.get_column<timestamp>(
-        std::string{close_column_name}.c_str());
-    if (symbols.size() != pnls.size() || longs.size() != pnls.size() ||
-        opens.size() != pnls.size() || closes.size() != pnls.size()) {
-        throw input_error{"round-trip columns must match the frame index length"};
-    }
+        require_typed_vector_column<bool>(round_trips, long_column_name, "bool");
+    const auto& symbols = require_typed_vector_column<std::string>(
+        round_trips, symbol_column_name, "string");
+    const auto& opens = require_typed_vector_column<timestamp>(
+        round_trips, open_column_name, "timestamp");
+    const auto& closes = require_typed_vector_column<timestamp>(
+        round_trips, close_column_name, "timestamp");
 
     round_trip_stats result;
     if (pnls.empty()) {
@@ -873,17 +907,10 @@ std::vector<round_trip_transaction> add_closing_transactions(
 long_short_aggregate agg_all_long_short(
     const dataframe& round_trips, const std::string_view column,
     const std::span<const round_trip_statistic> statistics) {
-    const auto& values =
-        require_double_column(round_trips, std::string{column});
-    if (round_trips.get_index().size() != values.size()) {
-        throw input_error{
-            "round_trips columns must match the frame index length"};
-    }
-    const auto long_flags = round_trips.get_column<bool>("long");
-    if (long_flags.size() != values.size()) {
-        throw input_error{
-            "round_trips long column must match the frame index length"};
-    }
+    const auto values = require_double_column(round_trips, column);
+    const auto& long_flags =
+        require_typed_vector_column<bool>(round_trips, round_trip_long_column,
+                                          "bool");
     std::vector<double> all;
     std::vector<double> long_trades;
     std::vector<double> short_trades;

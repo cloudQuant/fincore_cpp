@@ -104,8 +104,7 @@ dataframe slice_frame(const dataframe& frame, const std::size_t begin,
         std::vector<timestamp>{index.begin() + static_cast<std::ptrdiff_t>(begin),
                                index.begin() + static_cast<std::ptrdiff_t>(end)});
     for (const std::string_view name : columns) {
-        const auto& values =
-            frame.get_column<double>(std::string{name}.c_str());
+        const auto values = require_double_column(frame, name);
         std::vector<double> window_values;
         window_values.reserve(end - begin);
         for (std::size_t row = begin; row < end; ++row) {
@@ -119,7 +118,7 @@ dataframe slice_frame(const dataframe& frame, const std::size_t begin,
 }
 
 double column_mean(const dataframe& frame, const std::string_view column) {
-    const auto& values = frame.get_column<double>(std::string{column}.c_str());
+    const auto values = require_double_column(frame, column);
     if (values.empty()) {
         throw fincore_error{validation_error("factor data must not be empty")};
     }
@@ -432,12 +431,7 @@ dataframe FamaFrenchModel::predict(const dataframe& factor_data) const {
     const auto& index = factor_data.get_index();
     std::vector<double> values(index.size(), *alpha_);
     for (const std::string_view factor : factors_) {
-        const auto& column =
-            factor_data.get_column<double>(std::string{factor}.c_str());
-        if (column.size() != index.size()) {
-            throw fincore_error{validation_error(
-                "factor data column length must match the index", "factor_data")};
-        }
+        const auto column = require_double_column(factor_data, factor);
         const double beta = betas_.at(std::string{factor});
         for (std::size_t row = 0U; row < index.size(); ++row) {
             values[row] += beta * column[row];
@@ -457,19 +451,25 @@ dataframe FamaFrenchModel::get_factor_exposures(
             "returns and factor_data must share the same index", "returns")};
     }
     const std::string column = resolve_returns_column(returns, returns_column_name);
+    const auto ret_span = require_double_column(returns, column);
     const std::size_t N = index.size();
     const std::size_t K = factors_.size();
     const std::size_t P = K + 1U;
+    std::vector<std::span<const double>> validated_fac_spans;
+    validated_fac_spans.reserve(K);
+    for (std::size_t k = 0U; k < K; ++k) {
+        validated_fac_spans.push_back(
+            require_double_column(factor_data, factors_[k]));
+    }
     const double nan_val = std::numeric_limits<double>::quiet_NaN();
 
     std::vector<double> alpha_values(N, nan_val);
     std::vector<std::vector<double>> beta_values(K, std::vector<double>(N, nan_val));
 
     if (N > K && P <= 6U) {
-        const auto ret_span = require_double_column(returns, column);
         std::array<std::span<const double>, 5> fac_spans{};
         for (std::size_t k = 0U; k < K; ++k) {
-            fac_spans[k] = require_double_column(factor_data, factors_[k]);
+            fac_spans[k] = validated_fac_spans[k];
         }
 
         bool all_clean = std::isfinite(risk_free_rate_);
